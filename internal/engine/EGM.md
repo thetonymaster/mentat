@@ -6,10 +6,10 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 ## Interface
 
 **Composition**
-- `Build(cfg, st, cor, opts...) (*Engine, error)`
-- `BuildStore(cfg, opts...) (core.TraceStore, error)`
-- `BuildCorrelator(cfg, logger) (core.Correlator, error)`; poll defaults are a 200ms interval, a 30s timeout and 3 stable rounds
-- `CheckConfig(cfg) []ConfigDefect`: every reason the three functions above would refuse a resolved config, judged against built-in seams only
+- `Build(resolved, st, cor, opts...) (*Engine, error)`
+- `BuildStore(resolved, opts...) (core.TraceStore, error)`
+- `BuildCorrelator(resolved, logger) (core.Correlator, error)`; poll defaults are a 200ms interval, a 30s timeout and 3 stable rounds
+- `CheckConfig(resolved) []ConfigDefect`: every reason the three functions above would refuse the config, judged against built-in seams only
 - `NewLogger(w, verbose, debug) *slog.Logger`
 - `Option`: `WithLogger`, `WithExtraDriver`, `WithExtraComparator`, `WithExtraReporter`, `WithExtraJudge`, `WithExtraStore`, `WithExtraMatcher`
 
@@ -26,7 +26,8 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 
 ## Invariants
 - **Construct engines only through `Build`.** A struct literal skips the registry, the concurrency limits and the phrase snapshot.
-- **Resolve the config first.** Nothing here calls `config.Resolve`. `Build` only defaults the judge backend and votes and raises concurrency limits to at least 1, so an unresolved config runs without a timeout or settle window, and `BuildStore` rejects an empty store name. `Build` rejects a negative or even number of judge votes.
+- **Composition takes only a `config.Resolved`** and neither defaults nor re-checks what `config.Resolve` guarantees. A zero `config.Resolved` is an error. Poll settings are the exception: `BuildCorrelator` defaults and parses them.
+- **Each factory gets its own copy of the config.** Pass it `config.Clone(cfg)`, so that changing it affects neither the engine nor another factory.
 - **Nil seams are errors.** `Build` and `BuildStore` fail on a nil custom factory, and on a factory they run that returns nil without an error.
 - **Each engine owns its own sealed [registry](../registry/EGM.md).** Registrations never cross engines.
 - **Custom names must be unique.** A custom driver, comparator, reporter, judge or store that reuses a name is an error, reported before its factory runs. `WithExtraMatcher` is the exception: it is an internal hook that overwrites.

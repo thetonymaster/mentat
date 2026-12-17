@@ -36,7 +36,7 @@ func TestBuildStoreAppliesExtraStore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st, err := BuildStore(config.Config{Store: tt.storeName}, tt.opts...)
+			st, err := BuildStore(mustResolve(t, config.Config{Store: tt.storeName, StorePath: "unread"}), tt.opts...)
 			if len(tt.wantErrSub) == 0 {
 				if err != nil {
 					t.Fatalf("BuildStore with extra store: %v", err)
@@ -71,7 +71,7 @@ func TestBuildStoreRejectsNilStoreFromFactory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := BuildStore(config.Config{Store: "xnil"}, WithExtraStore("xnil", tt.factory))
+			_, err := BuildStore(mustResolve(t, config.Config{Store: "xnil"}), WithExtraStore("xnil", tt.factory))
 			if err == nil {
 				t.Fatalf("BuildStore must reject a store factory returning %s, got nil error", tt.name)
 			}
@@ -102,7 +102,7 @@ func TestBuildStore(t *testing.T) {
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			st, err := BuildStore(tt.cfg)
+			st, err := BuildStore(mustResolve(t, tt.cfg))
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("BuildStore(%q): want error, got nil", tt.cfg.Store)
@@ -130,7 +130,7 @@ func TestBuildStoreResolvesFile(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	st, err := BuildStore(config.Config{Store: "file", StorePath: dir})
+	st, err := BuildStore(mustResolve(t, config.Config{Store: "file", StorePath: dir}))
 	if err != nil {
 		t.Fatalf("BuildStore(file): %v", err)
 	}
@@ -138,7 +138,7 @@ func TestBuildStoreResolvesFile(t *testing.T) {
 		t.Fatalf("BuildStore(file): got %T, want *store.FileStore", st)
 	}
 
-	if _, err := BuildStore(config.Config{Store: "file", StorePath: filepath.Join(dir, "missing")}); err == nil {
+	if _, err := BuildStore(mustResolve(t, config.Config{Store: "file", StorePath: filepath.Join(dir, "missing")})); err == nil {
 		t.Fatalf("BuildStore(file) with unreadable storePath: want error, got nil")
 	}
 }

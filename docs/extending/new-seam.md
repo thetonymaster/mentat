@@ -72,7 +72,7 @@ makes concurrent reads safe.
 There is a facade nuance worth internalizing before you copy the pattern: the public
 `With*` options are **factory-typed even for instance seams**. `WithDriver` and
 `WithComparator` take a `func(Config) (T, error)`, and `applyExtras` constructs the
-value and then registers the resulting *instance* (`internal/engine/build.go:185-208`).
+value and then registers the resulting *instance* (`internal/engine/build.go`).
 That is deliberate — it gives an external author access to the resolved `Config` at
 construction time and gives Mentat a place to reject a nil seam loudly — but it means
 "factory-typed option" and "factory registration" are not the same statement. Read the
@@ -121,8 +121,8 @@ internal package and alias them upward.
 ### Collision check before construction
 
 A colliding registration must **never run its factory**. In `applyExtras` the
-existence check precedes the `ed.factory(cfg)` call for every seam
-(`internal/engine/build.go:179-216`), so a caller who registers a name that a built-in
+existence check precedes the factory call for every seam
+(`internal/engine/build.go`), so a caller who registers a name that a built-in
 or an earlier registration already holds sees the *collision* error — naming the seam
 and the conflicting name — and not some incidental error thrown by a factory that
 should never have been invoked. (In a duplicate-name pair the first entry is not
@@ -149,7 +149,9 @@ one before.
    `engine.With<Seam>` option in `internal/engine/options.go`.
 4. **Build wiring** — register built-ins in `engine.Build`, and extend `applyExtras`
    with the nil-factory check, the **collision check before construction**, the
-   nil-seam check, and the registration.
+   nil-seam check, and the registration. Call the factory with `config.Clone(cfg)`, not
+   `cfg`: a factory that changes the config it receives must not reach the engine or
+   another factory.
 5. **Facade factory type + option** — add `<Seam>Factory` and `With<Seam>` in `run.go`
    *only if* the seam is a public extension point; skip for internal-only seams.
 6. **Facade alias** — add `type <Seam> = core.<Seam>` (and any contract types its

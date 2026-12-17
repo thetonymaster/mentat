@@ -13,6 +13,14 @@ Load-then-Run (`cmd/mentat/main.go:74`, `cmd/mentatctl/main.go:310`).
 func Resolve(c *Config) error
 ```
 
+> **Superseded 2026-12-17 (audit findings CO-2 and CO-11).** The signature is now
+> `func Resolve(cfg Config) (Resolved, error)`. `Resolve` works on a copy and never writes
+> to its argument, including the `Targets` map a caller may share. `Build`, `BuildStore`,
+> `BuildCorrelator` and `CheckConfig` accept only a `Resolved`, so calling `Resolve` first is
+> enforced by the compiler, except for a zero `Resolved`, which they reject with an error.
+> `Load` still returns a `Config` and applies the same rules. The laws below are unchanged:
+> read "leaves `c` unchanged" in Law 1 as "returns an equal config".
+
 - `Load` ≡ read file + strict decode + `Resolve` (behaviour of the YAML path is
   byte-identical to today — refactor, not change).
 - `mentat.Run` calls `Resolve` on its Config before any composition call; a
@@ -77,6 +85,12 @@ func Resolve(c *Config) error
 All 13 move into (or are called from) `Resolve`. The engine's existing
 re-validation (`build.go:83-104` judge votes, :141-144 `MaxConcurrency`) stays as
 defense-in-depth — `Build` remains safe to call directly.
+
+> **Superseded 2026-12-17 (audit finding CO-2).** That re-validation is gone: `Build`'s votes
+> check and default, its judge backend default and its `MaxConcurrency` clamp are deleted.
+> `Build` can no longer be given an unresolved config, so they repeated rules that `Resolve`
+> had already applied. Poll durations are the exception: `Resolve` does not parse them, and
+> `BuildCorrelator` still does.
 
 ## Divergence-suspect audit (must be settled by test, not assumption)
 

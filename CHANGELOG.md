@@ -71,6 +71,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   `WithJudge` now gets a finding, and should be checked with `mentat.Validate`. The
   directory of a `file` store is still not read, so a missing one is found only by `run`.
 
+- **A custom factory can no longer change the configuration others see.** Every factory
+  received a `Config` whose maps and slices were shared with the engine and the other
+  factories, and some of them with the caller. Writing to `cfg.Targets` in a `WithDriver`
+  factory, for example, changed the command the engine ran. Each factory now gets its own
+  copy. A factory that relied on this has no effect now: change the `Config` before passing
+  it to `mentat.Run`. Likewise, a custom driver that writes to `spec.HTTP.Headers` no
+  longer changes the headers of later runs.
+
 ### Changed
 
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**

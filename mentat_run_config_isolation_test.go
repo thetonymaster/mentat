@@ -1,11 +1,10 @@
 // Package mentat_test — caller-Config isolation proofs for the library entry point.
 //
-// mentat.Run takes Config BY VALUE, but Config.Targets is a map, so the map header
-// copied into Run still points at the CALLER's backing store. config.Resolve writes
-// resolved Targets back (`c.Targets[name] = t`, internal/config/config.go:325), so
-// once Resolve was wired into Run (spec 009 T014) a Run silently mutated its caller's
-// Config and two concurrent Runs sharing one Config raced on that map. Both regress
-// the spec-007 T010/T011 guarantee that Run is reentrant and concurrency-safe.
+// mentat.Run takes Config BY VALUE, but Config holds maps and slices whose contents a
+// struct copy still shares with the CALLER. config.Resolve therefore works on a copy, and
+// so does everything that reads the resolved config. Without that, a Run would change its
+// caller's Config and two concurrent Runs sharing one Config would race, breaking the
+// spec-007 T010/T011 guarantee that Run is reentrant and concurrency-safe.
 //
 // The harness (bus/busDriver/busStore, writeFile) lives in mentat_run_test.go —
 // same package.
@@ -14,7 +13,9 @@ package mentat_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -37,9 +38,9 @@ func snapshotTargets(m map[string]mentat.Target) map[string]mentat.Target {
 // Each row's target leaves MaxConcurrency, Budget and Completeness at their ZERO
 // values — precisely the fields Resolve fills in (0 → 1, {} → {5m,10s}, {} →
 // {settle,…}) — so any write-through is visible as a concrete diff, not a subtle one.
-// The error row proves the isolation holds on Run's failure path too: Resolve mutates
-// the target loop BEFORE validateJudge rejects the even vote count, so a copy made
-// only on success would still leak.
+// The error row proves the isolation holds on Run's failure path too: Resolve fills in
+// the targets BEFORE validateJudge rejects the even vote count, so a copy made only on
+// success would still leak.
 func TestRunDoesNotMutateCallerConfig(t *testing.T) {
 	t.Parallel()
 
@@ -155,4 +156,116 @@ func TestRunConcurrentSharedConfigNoRace(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Targets, before) {
 		t.Errorf("concurrent Runs mutated the shared caller cfg.Targets\n before: %+v\n  after: %+v", before, cfg.Targets)
 	}
+}
+
+// commandDriver is busDriver that also records the command the engine asked it to run.
+type commandDriver struct {
+	busDriver
+	mu  *sync.Mutex
+	got *[]string
+}
+
+func (d commandDriver) Run(ctx context.Context, spec mentat.RunSpec) (mentat.RunResult, error) {
+	d.mu.Lock()
+	*d.got = slices.Clone(spec.Command)
+	d.mu.Unlock()
+	return d.busDriver.Run(ctx, spec)
+}
+
+// TestFactoryCannotChangeTheConfigOthersSee gives every custom factory a chance to
+// rewrite each map and slice in the Config it receives. The factories that run later, the
+// engine that drives the target, and the caller must all still see the original.
+func TestFactoryCannotChangeTheConfigOthersSee(t *testing.T) {
+	t.Parallel()
+	const seam = "isolated"
+	newConfig := func() mentat.Config {
+		return mentat.Config{
+			Store: seam,
+			Targets: map[string]mentat.Target{"bot": {
+				Adapter: seam,
+				Command: []string{"original"},
+				HTTP:    mentat.HTTP{Headers: map[string]string{"X-Env": "original"}},
+			}},
+			Pricing: mentat.Pricing{"m": {InputPerMTok: 1}},
+			Judge:   mentat.JudgeConfig{Backend: seam},
+			Poll:    mentat.PollSpec{Interval: "1ms", StableFor: 1},
+		}
+	}
+
+	seen := map[string]string{}
+	vandalise := func(name string, c mentat.Config) {
+		bot := c.Targets["bot"]
+		seen[name] = fmt.Sprint(len(c.Targets), bot.Command, bot.HTTP.Headers, c.Pricing)
+		bot.Command[0] = name
+		bot.HTTP.Headers["X-Env"] = name
+		c.Pricing["m"] = mentat.ModelRate{InputPerMTok: 99}
+		bot.Command = []string{name}
+		c.Targets["bot"] = bot
+		c.Targets["added-by-"+name] = mentat.Target{Adapter: seam}
+	}
+
+	b := newBus()
+	var mu sync.Mutex
+	var command []string
+	feature := writeFile(t, t.TempDir(), "isolated.feature", `Feature: factory isolation
+  Scenario: the target runs as configured
+    Given the agent target "bot"
+    When I run scenario "echo"
+    Then the result contains "ok"
+`)
+	cfg := newConfig()
+	res, err := mentat.Run(context.Background(), cfg,
+		mentat.WithFeatures(feature),
+		mentat.WithStore(seam, func(c mentat.Config) (mentat.TraceStore, error) {
+			vandalise("store", c)
+			return busStore{bus: b}, nil
+		}),
+		mentat.WithDriver(seam, func(c mentat.Config) (mentat.Driver, error) {
+			vandalise("driver", c)
+			return commandDriver{busDriver: busDriver{bus: b, answer: "ok"}, mu: &mu, got: &command}, nil
+		}),
+		mentat.WithComparator(seam, func(c mentat.Config) (mentat.Comparator, error) {
+			vandalise("comparator", c)
+			return isolatedComparator{}, nil
+		}),
+		mentat.WithReporter(seam, func(c mentat.Config) (mentat.Reporter, error) {
+			vandalise("reporter", c)
+			return isolatedReporter{}, nil
+		}),
+		mentat.WithJudge(seam, func(c mentat.Config) (mentat.Judge, error) {
+			vandalise("judge", c)
+			return isolatedJudge{}, nil
+		}),
+	)
+	assertGreen(t, "factory isolation", res, err)
+
+	want := "1 [original] map[X-Env:original] map[m:{1 0}]"
+	for _, name := range []string{"store", "driver", "comparator", "reporter", "judge"} {
+		if seen[name] != want {
+			t.Errorf("%s factory saw %q, want %q", name, seen[name], want)
+		}
+	}
+	if len(command) == 0 || command[0] != "original" {
+		t.Errorf("engine drove %v, want the configured command", command)
+	}
+	if !reflect.DeepEqual(cfg, newConfig()) {
+		t.Errorf("a factory changed the caller's Config: %+v", cfg)
+	}
+}
+
+type isolatedComparator struct{}
+
+func (isolatedComparator) Name() string { return "isolated" }
+func (isolatedComparator) Compare(context.Context, mentat.Evidence, mentat.Expectation) (mentat.Verdict, error) {
+	return mentat.Verdict{Pass: true}, nil
+}
+
+type isolatedReporter struct{}
+
+func (isolatedReporter) Report(mentat.Results, io.Writer) error { return nil }
+
+type isolatedJudge struct{}
+
+func (isolatedJudge) Judge(context.Context, mentat.JudgeRequest) (mentat.JudgeVerdict, error) {
+	return mentat.JudgeVerdict{}, nil
 }

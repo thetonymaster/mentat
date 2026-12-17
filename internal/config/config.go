@@ -195,6 +195,9 @@ var defaultSettle = map[string]time.Duration{
 	"http":  5 * time.Second,
 }
 
+// Load decodes a YAML config and applies the same rules as Resolve. It returns a plain
+// Config because that is what LoadConfig publishes; composing an engine from it goes
+// through Resolve, which accepts an already-resolved Config unchanged.
 func Load(data []byte) (Config, error) {
 	var c Config
 	// Strict decode: an unknown key at any nesting level is a hard, named error
@@ -209,20 +212,23 @@ func Load(data []byte) (Config, error) {
 	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
-	if err := Resolve(&c); err != nil {
+	if err := resolve(&c); err != nil {
 		return Config{}, err
 	}
 	return c, nil
 }
 
 // Resolve applies every default, normalisation and validation a Config needs
-// before it can be handed to the engine, in place. It is the second half of
-// Load — Load is exactly "read file + strict decode + Resolve" — so a Config
-// built as a Go struct literal by a library caller gets a byte-identical
-// effective contract to the same configuration written as YAML (FR-008..FR-010).
+// before it can be handed to the engine, and returns the result as a Resolved, the
+// only form composition accepts. It works on a copy: its argument, including the maps
+// and slices the caller may share with other code, is never written to.
 //
-// It is idempotent: resolving an already-resolved Config is a no-op returning
-// nil, so the CLI path (Load, then mentat.Run) may re-enter it safely. Defaults
+// Load applies the same rules after decoding, so a Config built as a Go struct
+// literal by a library caller gets a byte-identical effective contract to the same
+// configuration written as YAML (FR-008..FR-010).
+//
+// It is idempotent: resolving an already-resolved Config yields an equal one, so
+// the CLI path (Load, then mentat.Run) may re-enter it safely. Defaults
 // apply only to zero-valued fields, so a value set explicitly in code is never
 // overwritten. Where a raw string field sits beside its resolved twin
 // (Completeness.SettleRaw/Settle, Target.RunTimeout/Budget), a non-empty raw is
@@ -241,7 +247,17 @@ func Load(data []byte) (Config, error) {
 //
 // Every failure returns a descriptive, wrapped error naming the offending target,
 // field and value; there is no silent fallback to a default on bad input.
-func Resolve(c *Config) error {
+func Resolve(cfg Config) (Resolved, error) {
+	c := Clone(cfg)
+	if err := resolve(&c); err != nil {
+		return Resolved{}, err
+	}
+	return Resolved{cfg: &c}, nil
+}
+
+// resolve applies Resolve's rules in place. It writes to c.Targets, so c must not share
+// that map with anyone else.
+func resolve(c *Config) error {
 	if c.Store == "" {
 		c.Store = "tempo"
 	}

@@ -9,8 +9,7 @@ import (
 )
 
 // TestBuildLoggerSeam pins the T002/T003 logger seam at the composition root:
-// Build accepts a WithLogger option, the existing Build(cfg, st, cor) form still
-// compiles, and Build itself narrates nothing in this phase (that is T007) — a
+// Build accepts a WithLogger option, the form without options still compiles, and Build itself narrates nothing in this phase (that is T007) — a
 // buffer-backed logger passed via WithLogger must emit ZERO bytes after Build.
 // This is the load-bearing SC-005 guarantee: wiring the seam does not change
 // happy-path output.
@@ -37,9 +36,9 @@ func TestBuildLoggerSeam(t *testing.T) {
 			var eng *Engine
 			var err error
 			if tt.withLog {
-				eng, err = Build(cfg, nil, nil, WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
+				eng, err = Build(mustResolve(t, cfg), nil, nil, WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
 			} else {
-				eng, err = Build(cfg, nil, nil)
+				eng, err = Build(mustResolve(t, cfg), nil, nil)
 			}
 			if err != nil {
 				t.Fatalf("Build: %v", err)
@@ -70,7 +69,7 @@ func TestWithLoggerNilIsSilentDefault(t *testing.T) {
 	got.logger.Info("must not panic on first use", "k", "v") // discard handler: no output, no panic
 
 	// And the full composition root still succeeds end-to-end with the nil option.
-	eng, err := Build(config.Config{OTLPEndpoint: "x"}, nil, nil, WithLogger(nil))
+	eng, err := Build(mustResolve(t, config.Config{OTLPEndpoint: "x"}), nil, nil, WithLogger(nil))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

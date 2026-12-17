@@ -79,13 +79,13 @@ func boundedHTTPEngine(t *testing.T) *engine.Engine {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Targets: map[string]config.Target{
-			"web": {Adapter: "http", MaxConcurrency: 1, Completeness: config.Completeness{Mode: "settle", Settle: 5 * time.Second}},
+			"web": {Adapter: "http", HTTP: unusedHTTP, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "settle", Settle: 5 * time.Second}},
 		},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := engine.Build(cfg, st, cor, engine.WithExtraMatcher("semantic", qualPassMatcher{}))
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, engine.WithExtraMatcher("semantic", qualPassMatcher{}))
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestInitializer_CarriesBoundedQualifierToReport(t *testing.T) {
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
 	col := report.NewCollector()
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

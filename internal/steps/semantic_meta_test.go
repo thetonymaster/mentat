@@ -72,7 +72,7 @@ func semanticMetaEngWithModel(t *testing.T, backend, model string) *engine.Engin
 		OTLPEndpoint: "x",
 		Judge:        config.JudgeConfig{Backend: backend, Model: model, Votes: 1},
 		Targets: map[string]config.Target{
-			"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1},
+			"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	ctrl := gomock.NewController(t)
@@ -80,7 +80,7 @@ func semanticMetaEngWithModel(t *testing.T, backend, model string) *engine.Engin
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, happyTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor, fakeJudgeOpts()...)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, fakeJudgeOpts()...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

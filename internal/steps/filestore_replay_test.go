@@ -56,9 +56,9 @@ func TestFileStoreOfflineReplayRunsGreen(t *testing.T) {
 	cfg := config.Config{
 		Store:     "file",
 		StorePath: dir,
-		Targets:   map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:   map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
-	eng, err := engine.Build(cfg, fs, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), fs, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

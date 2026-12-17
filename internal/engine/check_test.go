@@ -9,9 +9,12 @@ import (
 	"github.com/thetonymaster/mentat/internal/config"
 )
 
+// checkHTTP completes an http target, which config.Resolve requires. Nothing is sent.
+var checkHTTP = config.HTTP{URL: "http://localhost:8080", Method: "POST"}
+
 // compose runs the three composition calls in the order mentat.Run makes them and
 // returns the first refusal.
-func compose(cfg config.Config) error {
+func compose(cfg config.Resolved) error {
 	cor, err := BuildCorrelator(cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
@@ -49,7 +52,7 @@ func TestCheckConfigAgreesWithComposition(t *testing.T) {
 				Store:   "telepathy",
 				Poll:    config.PollSpec{Interval: "soon", Timeout: "later"},
 				Judge:   config.JudgeConfig{Backend: "oracle"},
-				Targets: map[string]config.Target{"b": {Adapter: "kafka"}, "a": {Adapter: "nats"}, "ok": {Adapter: "http"}},
+				Targets: map[string]config.Target{"b": {Adapter: "kafka"}, "a": {Adapter: "nats"}, "ok": {Adapter: "http", HTTP: checkHTTP}},
 			},
 			wantOptions: []string{"", "", "WithStore", "WithJudge", "WithDriver", "WithDriver"},
 		},
@@ -57,7 +60,8 @@ func TestCheckConfigAgreesWithComposition(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			defects := CheckConfig(tt.cfg)
+			cfg := mustResolve(t, tt.cfg)
+			defects := CheckConfig(cfg)
 			if len(defects) != len(tt.wantOptions) {
 				t.Fatalf("CheckConfig = %v, want %d defects", defects, len(tt.wantOptions))
 			}
@@ -67,7 +71,7 @@ func TestCheckConfigAgreesWithComposition(t *testing.T) {
 				}
 			}
 
-			err := compose(tt.cfg)
+			err := compose(cfg)
 			if (err != nil) != (len(defects) > 0) {
 				t.Fatalf("composition error = %v, but CheckConfig = %v", err, defects)
 			}
@@ -88,7 +92,7 @@ func TestCheckConfigAgreesWithComposition(t *testing.T) {
 // built-in driver or judge registered outside the shared path fails here.
 func TestCheckConfigAcceptsEveryBuiltin(t *testing.T) {
 	t.Parallel()
-	eng, err := Build(config.Config{}, nil, nil)
+	eng, err := Build(mustResolve(t, config.Config{}), nil, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -97,14 +101,14 @@ func TestCheckConfigAcceptsEveryBuiltin(t *testing.T) {
 		t.Fatalf("no built-ins to check: drivers %v, judges %v", drivers, judges)
 	}
 	for _, name := range drivers {
-		cfg := config.Config{Store: "tempo", Targets: map[string]config.Target{"t": {Adapter: name}}}
-		if got := CheckConfig(cfg); len(got) != 0 {
+		cfg := config.Config{Store: "tempo", Targets: map[string]config.Target{"t": {Adapter: name, HTTP: checkHTTP}}}
+		if got := CheckConfig(mustResolve(t, cfg)); len(got) != 0 {
 			t.Errorf("built-in adapter %q: CheckConfig = %v, want none", name, got)
 		}
 	}
 	for _, name := range judges {
 		cfg := config.Config{Store: "tempo", Judge: config.JudgeConfig{Backend: name}}
-		if got := CheckConfig(cfg); len(got) != 0 {
+		if got := CheckConfig(mustResolve(t, cfg)); len(got) != 0 {
 			t.Errorf("built-in judge %q: CheckConfig = %v, want none", name, got)
 		}
 	}
@@ -115,10 +119,10 @@ func TestCheckConfigAcceptsEveryBuiltin(t *testing.T) {
 func TestCheckConfigDoesNotOpenTheStore(t *testing.T) {
 	t.Parallel()
 	cfg := config.Config{Store: "file", StorePath: filepath.Join(t.TempDir(), "absent")}
-	if err := compose(cfg); err == nil {
+	if err := compose(mustResolve(t, cfg)); err == nil {
 		t.Fatal("composition accepted a missing store directory; this test no longer shows a difference")
 	}
-	if got := CheckConfig(cfg); len(got) != 0 {
+	if got := CheckConfig(mustResolve(t, cfg)); len(got) != 0 {
 		t.Errorf("CheckConfig = %v, want none", got)
 	}
 }

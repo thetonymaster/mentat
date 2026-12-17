@@ -70,8 +70,14 @@ func parseDur(s string, def time.Duration) (time.Duration, error) {
 // store endpoint (for enriched not-found errors / narration), and the injected
 // logger. Mirrors BuildStore — the engine still depends on core.Correlator, so
 // constructing the concrete correlate.correlator here is composition-root wiring,
-// not an interface-invariant violation.
-func BuildCorrelator(cfg config.Config, logger *slog.Logger) (core.Correlator, error) {
+// not an interface-invariant violation. Poll settings are the one part of the config
+// that config.Resolve neither defaults nor parses; that happens here. A zero
+// config.Resolved is an error, as it is for Build.
+func BuildCorrelator(resolved config.Resolved, logger *slog.Logger) (core.Correlator, error) {
+	cfg, err := resolved.Config()
+	if err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
 	pc, err := pollConfig(cfg)
 	if err != nil {
 		return nil, err

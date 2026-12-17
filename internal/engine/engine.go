@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 
@@ -96,10 +97,9 @@ func (e *Engine) resolve(ctx context.Context, runID string, contract core.Comple
 // request/response ("request"). mcp/grpc are a documented forward-mapping with no driver
 // yet, so they are not mapped here (YAGNI) — a target with any other adapter carries an
 // empty kind. Mode and Settle ride through from the target's config, kind-defaulted by
-// config.Resolve — which BOTH construction paths run (config.Load for YAML, mentat.Run
-// for a code-built Config), so a struct-literal target carries the same resolved window
-// a YAML one does (feature 009, FR-008..FR-010). Comparators never see this contract
-// (invariant #1) — it rides the resolve seam only.
+// config.Resolve, which every engine's config has been through because Build accepts only
+// a config.Resolved. Comparators never see this contract (invariant #1) — it rides the
+// resolve seam only.
 func completenessContract(t config.Target) core.CompletenessContract {
 	var kind string
 	switch t.Adapter {
@@ -349,8 +349,8 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 	// the spec so the driver reaps the process tree without importing config. The run
 	// context derives its deadline from the scenario context and the budget timeout,
 	// so cancellation composes: whichever bound (scenario, budget, poll) fires first
-	// wins. A non-positive Timeout means no per-run bound (a zero-value budget from a
-	// hand-built config); "unbounded" is the explicit opt-out.
+	// wins. Unbounded is the only way to run without a bound: config.Resolve gives every
+	// other budget a positive Timeout.
 	budget := t.Budget
 	// Only inject OTEL_EXPORTER_OTLP_ENDPOINT when one is configured (FR-006/SC-004).
 	// The shell driver appends spec.Env AFTER os.Environ(), so injecting an empty
@@ -368,7 +368,7 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		HTTP: core.HTTPSpec{
 			URL:     t.HTTP.URL,
 			Method:  t.HTTP.Method,
-			Headers: t.HTTP.Headers,
+			Headers: maps.Clone(t.HTTP.Headers), // a driver may write to its spec; later runs must not see it
 		},
 		Env:       env,
 		KillGrace: budget.KillGrace,
