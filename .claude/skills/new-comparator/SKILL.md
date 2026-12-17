@@ -154,6 +154,8 @@ track the meta-test as an explicit follow-up rather than claiming done.
 - Registered on exactly one line in `internal/engine/build.go`.
 - Wired as a `stepDefs` row plus handler in `internal/steps` so a `.feature` can actually invoke it — a
   new Expectation type ⇒ a new step, or the comparator is unreachable from BDD.
+- After adding a `stepDefs` row, run `go generate ./...` and commit `docs/steps.md`;
+  `cmd/mentat` tests fail while it is stale.
 - L3 meta-test proves the assertion trips (if a new assertion was introduced), or
   is tracked as a follow-up when the e2e harness isn't available.
 - Conventional Commit (`feat(comparator): …`), files staged individually, no AI
