@@ -71,8 +71,14 @@ go run ./cmd/mentat validate --format json
 - **Validate.** `mentat validate [paths...]` runs the authoring prechecks statically —
   step binding, CEL precompilation, shape patterns, targets, expectations, assertions
   that no `When` step precedes — over the feature corpus without driving a SUT or
-  contacting a store/judge (no network by construction). It reports **all** findings and exits 1 on any (or when no feature
-  files are found), 0 when clean. `--format json` emits
+  contacting a store/judge (no network by construction). It also reports a config that
+  `mentat run` would refuse at startup: an adapter, store or judge backend that is not
+  registered, or a malformed `poll.interval` / `poll.timeout`. The binary knows only the
+  built-in ones, so if you register your own with `WithDriver`, `WithStore` or
+  `WithJudge`, call `mentat.Validate` from your own code instead. It does not read a
+  `file` store's directory, so `run` can still refuse a missing one. It reports
+  **all** findings and exits 1 on any (or when no feature files are found), 0 when
+  clean. `--format json` emits
   `{"findings":[{"file","line","class","message"}]}`.
 
 ## Semantic result matcher (`the result means`)

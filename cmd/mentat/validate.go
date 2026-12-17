@@ -10,15 +10,16 @@ import (
 	"github.com/thetonymaster/mentat/internal/comparator"
 	"github.com/thetonymaster/mentat/internal/config"
 	"github.com/thetonymaster/mentat/internal/core"
+	"github.com/thetonymaster/mentat/internal/engine"
 	"github.com/thetonymaster/mentat/internal/expectations"
 	"github.com/thetonymaster/mentat/internal/steps"
 )
 
 // validateCmd is the pure seam behind `mentat validate`: it parses flags, runs
 // every authoring precheck STATICALLY over the feature corpus, and renders the
-// findings. It never drives a SUT or contacts a store/judge — it constructs no
-// store, driver, or correlator at all, so a network call is impossible by
-// construction. It returns (exitCode, err): findings → exit 1, clean corpus →
+// findings. It never drives a SUT or contacts a store/judge: it constructs no store,
+// judge or correlator, and the built-in drivers engine.CheckConfig registers to learn
+// their names are never run. It returns (exitCode, err): findings → exit 1, clean corpus →
 // exit 0, a bad flag/format → (2, err). main() maps this to os.Exit.
 func validateCmd(args []string, stdout io.Writer) (int, error) {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
@@ -30,7 +31,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 		_, _ = fmt.Fprint(stdout, "usage: mentat validate [paths...] [--config FILE] [--format text|json]\n\n"+
 			"Statically checks feature files: step binding, step arguments, target and shape\n"+
 			"references, CEL expressions, @runs tags, and assertions that no When step precedes.\n"+
-			"Drives no SUT and contacts no store.\n\n"+
+			"Also checks that the config can be used: its adapters, store, judge backend and\n"+
+			"poll durations. Drives no SUT and contacts no store or judge.\n\n"+
 			"A step carrying an argument its definition cannot receive is reported: the runner\n"+
 			"discards such an argument in silence, so the step would assert something you did\n"+
 			"not write. This can fail a suite that passed before the check existed.\n\n"+
@@ -38,7 +40,12 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 			"to the engine that registered them, and a compiled binary cannot reach a\n"+
 			"consumer's Go registrations, so a suite written in contributed phrases will\n"+
 			"report them as unbound here. Validate such a suite from your own test binary\n"+
-			"via the library entry point, which builds the same engine your run will use.\n\n")
+			"via the library entry point, which builds the same engine your run will use.\n\n"+
+			"The same limit applies to adapters, stores and judges registered through\n"+
+			"WithDriver, WithStore or WithJudge: they are reported here as not registered.\n"+
+			"Use mentat.Validate for such a config.\n\n"+
+			"The directory of a file store is not read, so run can still refuse a missing\n"+
+			"directory or a broken fixture.\n\n")
 		fs.PrintDefaults()
 	}
 	format := fs.String("format", "text", "output format: text (human-readable) or json")
@@ -109,6 +116,16 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 			known[name] = true
 		}
 		expDir = cfg.Expectations
+		// The config loads, but composing an engine from it may still fail. Report that
+		// here, through the engine's own checks, rather than certify a config that run
+		// refuses.
+		for _, d := range engine.CheckConfig(cfg) {
+			msg := d.Err.Error()
+			if d.Option != "" {
+				msg += fmt.Sprintf("; this binary sees built-ins only, so if your code registers it through %s, validate with the library's mentat.Validate", d.Option)
+			}
+			findings = append(findings, steps.Finding{File: cfgPath, Class: "config", Message: msg})
+		}
 	}
 
 	// The expectations dir is named by the config, so without one it is unknown:
@@ -123,7 +140,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 	}
 
 	// The checker satisfies steps.PrecheckEngine with real cel/aggregate-cel
-	// comparators (constructed directly — no registry, no store, no driver) and the
+	// comparators (constructed directly, without building an engine) and the
 	// tolerantly-loaded shape patterns. This is the exact interface the scenario-init
 	// prechecks consume, so validate reuses their logic verbatim.
 	// stepPats is compiled once per invocation and threaded through, replacing the

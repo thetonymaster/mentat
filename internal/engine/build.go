@@ -2,8 +2,10 @@ package engine
 
 import (
 	"fmt"
+	"log/slog"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/thetonymaster/mentat/internal/comparator"
@@ -39,8 +41,7 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 	// seam, then seal once wiring completes (FR-009) — a stray Register* after the seal
 	// panics loudly.
 	reg := registry.New()
-	reg.RegisterDriver("shell", driver.NewShell(driver.WithLogger(o.logger)))
-	reg.RegisterDriver("http", driver.NewHTTP(driver.WithLogger(o.logger)))
+	registerBuiltinDrivers(reg, o.logger)
 	pricing := toPricing(cfg.Pricing)
 	reg.RegisterComparator("sequence", comparator.NewSequence())
 	reg.RegisterComparator("budgets", comparator.NewBudgets(pricing))
@@ -82,13 +83,9 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 		return nil, err
 	}
 
-	backend := cfg.Judge.Backend
-	if backend == "" {
-		backend = "claude"
-	}
-	jf, ok := reg.Judge(backend)
-	if !ok {
-		return nil, fmt.Errorf("unknown judge backend %q", backend)
+	backend, jf, err := lookupJudge(reg, cfg.Judge.Backend)
+	if err != nil {
+		return nil, err
 	}
 	j, err := jf(cfg)
 	if err != nil {
@@ -125,17 +122,8 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 	// with no registered driver) fails loudly here naming the target, the adapter,
 	// and the registered set, rather than as a silent no-op at drive time. The
 	// load-time concurrency allowlist is deliberately NOT a second, driftable truth.
-	// Targets is a map, so validate in sorted name order — when more than one target
-	// has a phantom adapter the surfaced error is deterministic run-to-run (SC-005).
-	names := make([]string, 0, len(cfg.Targets))
-	for name := range cfg.Targets {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if _, ok := reg.Driver(cfg.Targets[name].Adapter); !ok {
-			return nil, fmt.Errorf("engine: target %q: adapter %q has no registered driver (registered: %s)", name, cfg.Targets[name].Adapter, strings.Join(reg.Drivers(), ", "))
-		}
+	if errs := adapterErrors(reg, cfg.Targets); len(errs) > 0 {
+		return nil, errs[0]
 	}
 
 	sems := map[string]chan struct{}{}
@@ -157,6 +145,40 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 		return nil, err
 	}
 	return &Engine{cfg: cfg, cor: cor, st: st, sems: sems, pricing: pricing, patterns: pats, logger: o.logger, reg: reg, phrases: phrases}, nil
+}
+
+// registerBuiltinDrivers is the only list of built-in drivers. Build and CheckConfig
+// both use it, so they cannot disagree about which adapters exist.
+func registerBuiltinDrivers(reg *registry.Registry, logger *slog.Logger) {
+	reg.RegisterDriver("shell", driver.NewShell(driver.WithLogger(logger)))
+	reg.RegisterDriver("http", driver.NewHTTP(driver.WithLogger(logger)))
+}
+
+// lookupJudge resolves a judge backend to its name and factory. An empty backend means
+// "claude", the documented default; any other unregistered name is an error.
+func lookupJudge(reg *registry.Registry, backend string) (string, registry.JudgeFactory, error) {
+	if backend == "" {
+		backend = "claude"
+	}
+	f, ok := reg.Judge(backend)
+	if !ok {
+		return "", nil, fmt.Errorf("unknown judge backend %q", backend)
+	}
+	return backend, f, nil
+}
+
+// adapterErrors returns one error per target whose adapter has no registered driver.
+// Targets is a map, so they come in sorted name order: the first one, which is all Build
+// reports, is then the same on every run (SC-005).
+func adapterErrors(reg *registry.Registry, targets map[string]config.Target) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(targets)) {
+		adapter := targets[name].Adapter
+		if _, ok := reg.Driver(adapter); !ok {
+			errs = append(errs, fmt.Errorf("engine: target %q: adapter %q has no registered driver (registered: %s)", name, adapter, strings.Join(reg.Drivers(), ", ")))
+		}
+	}
+	return errs
 }
 
 // capturePhrases walks reg's comparators in sorted name order and collects every

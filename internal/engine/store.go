@@ -21,19 +21,7 @@ func BuildStore(cfg config.Config, opts ...Option) (core.TraceStore, error) {
 	// factories, seal once the store is resolved so post-build store registration
 	// fails loudly (FR-009). The registry is local — discarded once st is built.
 	reg := registry.New()
-	reg.RegisterStore("tempo", func(c config.Config) (core.TraceStore, error) {
-		return store.NewTempo(c.Tempo.Endpoint, nil, c.Poll.SearchLimit), nil
-	})
-	// The "file" store replays captured fixtures from c.StorePath (US5, invariant §3):
-	// the second built-in TraceStore, wired here at the single composition root. A bad
-	// storePath surfaces as a build error, never a silent empty store.
-	reg.RegisterStore("file", func(c config.Config) (core.TraceStore, error) {
-		fs, err := store.NewFileStore(c.StorePath)
-		if err != nil {
-			return nil, err
-		}
-		return fs, nil
-	})
+	registerBuiltinStores(reg)
 
 	// Funnel custom store factories registered through the public facade (spec 007
 	// FR-002), after the built-ins and before cfg.Store resolution and Seal. Each is
@@ -49,9 +37,9 @@ func BuildStore(cfg config.Config, opts ...Option) (core.TraceStore, error) {
 		reg.RegisterStore(es.name, es.factory)
 	}
 
-	f, ok := reg.Store(cfg.Store)
-	if !ok {
-		return nil, fmt.Errorf("unknown store %q", cfg.Store)
+	f, err := lookupStore(reg, cfg.Store)
+	if err != nil {
+		return nil, err
 	}
 	st, err := f(cfg)
 	if err != nil {
@@ -62,4 +50,32 @@ func BuildStore(cfg config.Config, opts ...Option) (core.TraceStore, error) {
 	}
 	reg.Seal()
 	return st, nil
+}
+
+// registerBuiltinStores is the only list of built-in stores. BuildStore and CheckConfig
+// both use it, so they cannot disagree about which store names exist. Nothing is opened
+// here: each factory runs only when BuildStore selects it.
+func registerBuiltinStores(reg *registry.Registry) {
+	reg.RegisterStore("tempo", func(c config.Config) (core.TraceStore, error) {
+		return store.NewTempo(c.Tempo.Endpoint, nil, c.Poll.SearchLimit), nil
+	})
+	// The "file" store replays captured fixtures from c.StorePath (US5, invariant §3):
+	// the second built-in TraceStore, wired here at the single composition root. A bad
+	// storePath surfaces as a build error, never a silent empty store.
+	reg.RegisterStore("file", func(c config.Config) (core.TraceStore, error) {
+		fs, err := store.NewFileStore(c.StorePath)
+		if err != nil {
+			return nil, err
+		}
+		return fs, nil
+	})
+}
+
+// lookupStore resolves a store name to its factory; an unknown name is an error.
+func lookupStore(reg *registry.Registry, name string) (registry.StoreFactory, error) {
+	f, ok := reg.Store(name)
+	if !ok {
+		return nil, fmt.Errorf("unknown store %q", name)
+	}
+	return f, nil
 }

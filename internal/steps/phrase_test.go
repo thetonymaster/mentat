@@ -1164,9 +1164,9 @@ func (c *driftingPhraseComparator) ContributedPhrases() []core.ContributedPhrase
 //
 // # Why it lives here and not in custom_phrase_facade_test.go
 //
-// Measured against this tree: mentat.Run builds its engine at run.go:344, while
-// mentat.Validate and mentat.StepReference each build their own through
-// buildEngineForInspection (run.go:682). Three entry points, three engines, and each
+// Measured against this tree: mentat.Run, mentat.Validate and
+// mentat.StepReference each build their own engine through one shared function,
+// buildEngine in run.go. Three entry points, three engines, and each
 // consults the phrase seam exactly once — both before and after this feature. A facade
 // test therefore CANNOT observe this defect: with a shared stateful comparator the
 // entry points legitimately see different vocabularies either way (each engine asks
