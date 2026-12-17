@@ -119,6 +119,18 @@ func BuiltinStepPatterns() StepPatterns {
 	return out
 }
 
+// matching returns every pattern in the set that matches text, in set order. It is the
+// one definition of "binds" the static checks share.
+func (p StepPatterns) matching(text string) []string {
+	var matched []string
+	for _, re := range p {
+		if re.MatchString(text) {
+			matched = append(matched, re.String())
+		}
+	}
+	return matched
+}
+
 // StepBindingFindings classifies every pickle step by HOW MANY patterns in pats
 // match its text. The count has exactly three answers and each gets one:
 //
@@ -167,12 +179,7 @@ func BuiltinStepPatterns() StepPatterns {
 func StepBindingFindings(pats StepPatterns, steps []*messages.PickleStep, src Source) []Finding {
 	var out []Finding
 	for _, st := range steps {
-		var matched []string
-		for _, re := range pats {
-			if re.MatchString(st.Text) {
-				matched = append(matched, re.String())
-			}
-		}
+		matched := pats.matching(st.Text)
 		switch {
 		case len(matched) == 0:
 			out = append(out, stepFinding(src, st, "unbound-step", fmt.Sprintf("no step matches %q", st.Text)))
@@ -181,6 +188,41 @@ func StepBindingFindings(pats StepPatterns, steps []*messages.PickleStep, src So
 		}
 	}
 	return out
+}
+
+// NoRunFindings reports the first assertion step of a scenario that executes before any
+// step has driven the target. It is the static counterpart of the guards in checkExp and
+// checkRuns: with no run there is nothing to judge, so the runner fails that step.
+//
+// steps must be ONE scenario's pickle steps, in order; Background steps are already
+// merged into them. At most one finding is returned, because the runner stops at the
+// first failure.
+//
+// A step that binds to no definition, or to several, ends the walk without a finding. It
+// may have been the intended When, and StepBindingFindings already reports it.
+func NoRunFindings(pats StepPatterns, steps []*messages.PickleStep, src Source) []Finding {
+	// A pattern without a stepDefs row is a contributed phrase, and the map's zero value,
+	// effectAssert, is what every contributed phrase is.
+	effects := make(map[string]stepEffect, len(stepDefs))
+	for _, sd := range stepDefs {
+		effects[sd.pattern] = sd.effect
+	}
+	for _, st := range steps {
+		matched := pats.matching(st.Text)
+		if len(matched) != 1 {
+			return nil
+		}
+		switch effects[matched[0]] {
+		case effectDrive:
+			return nil
+		case effectSetup:
+			continue
+		default:
+			return []Finding{stepFinding(src, st, "no-run", fmt.Sprintf(
+				"step %q asserts on a run, but no earlier step in the scenario drives one; use a When ... step first", st.Text))}
+		}
+	}
+	return nil
 }
 
 // ambiguousStepMessage renders one line: findings print one per line

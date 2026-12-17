@@ -49,6 +49,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   keeps returning the suite's other findings; the message says the step still runs but is excluded
   from overlap checking, because that is a real gap in coverage.
 
+- **New finding class `no-run`**, reported by `mentat validate` and `mentat.Validate` for the
+  first assertion in a scenario that no `When` step precedes. It is not reported when an
+  earlier step is unbound or ambiguous, since that step may be the intended `When` and
+  already has its own finding.
+
+### Fixed
+
+- **An assertion with no `When` before it no longer passes.** Such a step was compared
+  against empty evidence, so `the result equals ""`, `the response status is 0` or
+  `the run satisfies "true"` passed without anything having run. It now fails with
+  `no run driven; use a When ... step first`, for built-in steps, the generic comparator
+  step and contributed phrases. A scenario that relied on this will now fail: add the
+  missing `When`, or move the assertion after it.
+
 ### Changed
 
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**

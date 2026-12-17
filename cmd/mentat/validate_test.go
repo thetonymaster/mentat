@@ -717,3 +717,30 @@ func TestValidateUsageListsTheChecksItPerforms(t *testing.T) {
 		}
 	}
 }
+
+// TestValidateReportsAssertionWithoutARun pins CO-1 at the binary: a Then with no When
+// used to validate clean and then pass.
+func TestValidateReportsAssertionWithoutARun(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	feature := filepath.Join(root, "norun.feature")
+	mustWrite(t, feature, `Feature: no run
+  Scenario: nothing is driven
+    Given the agent target "researchbot"
+    Then the result equals ""
+`)
+	cfgPath := filepath.Join(root, "mentat.yaml")
+	mustWrite(t, cfgPath, "targets:\n  researchbot:\n    adapter: shell\n    command: [echo, hi]\n")
+
+	var out bytes.Buffer
+	code, err := validateCmd([]string{"--config", cfgPath, feature}, &out)
+	if err != nil {
+		t.Fatalf("validateCmd error: %v", err)
+	}
+	if code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), feature+":4: [no-run] ") || !strings.Contains(out.String(), "validate: 1 issue(s) found") {
+		t.Errorf("want exactly one no-run finding at line 4, got:\n%s", out.String())
+	}
+}

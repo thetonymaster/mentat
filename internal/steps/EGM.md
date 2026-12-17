@@ -24,7 +24,7 @@ Static checks:
 - `SuiteCheck` with `Paths(paths) []Finding` and `Feature(path) []Finding` checks feature files. Its fields are `Engine`, `Patterns`, `Targets`, `CheckTargets`, `CheckShapes` and `Arguments`. Leaving `CheckTargets`, `CheckShapes` or `Arguments` at zero skips that check without a finding.
 - `EngineStepChecks(eng) (StepPatterns, StepArguments, []Finding, error)` returns everything engine-specific a validator needs. The findings are `pattern-overlap` and `pattern-undecidable`.
 - `BuiltinStepPatterns()`, `BuiltinStepArguments()` are the equivalents without an engine; `CompileStepPatterns(patterns)` compiles others.
-- `StepBindingFindings`, `TargetFindings`, `CELFindings`, `ShapePatternFindings`, `RunsTagFindings` and `(StepArguments).Findings` are the individual checks.
+- `StepBindingFindings`, `NoRunFindings`, `TargetFindings`, `CELFindings`, `ShapePatternFindings`, `RunsTagFindings` and `(StepArguments).Findings` are the individual checks.
 - `Finding` (`File`, `Line`, `Class`, `Message`), `Source`, `DedupeSortFindings(fs)`, and `PrecheckEngine`, the engine subset the CEL and shape checks need.
 
 Pattern overlap:
@@ -38,6 +38,7 @@ Registration:
 
 - `stepDefs` is the single source for built-in steps, used for both registration and documentation. Rows in a group must be contiguous, and every documentation field must be filled in.
 - Built-in steps register before contributed phrases.
+- Each row's `effect` says whether the step drives the target, only configures the scenario, or asserts (the default). A test runs every handler and compares. Contributed phrases are always assertions.
 - Contributed phrases are validated when the initializer is built, before any scenario. Each must compile, be anchored, fill in its documentation fields, not duplicate another pattern, and have a comparator that can parse it.
 - The anchor check looks at the pattern's outer structure: `^` and `$` must enclose the whole pattern or each top-level alternative. `^a$|^b$` passes and `^(?:a$|b$)` is refused.
 - A contributed pattern ending in `:$` takes a docstring. Contributed phrases cannot take data tables.
@@ -47,6 +48,7 @@ Scenario execution:
 
 - CEL expressions, shape names, the `@runs` tag and step arguments are checked before the first step, so these defects fail before the system under test runs.
 - A step's docstring or table must match what its definition takes. A surplus argument is an error because godog would silently drop it. A missing argument or one of the wrong kind is also an error, though the step would fail without this check. When several steps match, this check defers to `ambiguous-step`.
+- An assertion step fails if no earlier step in the scenario has driven the target. This check comes before the `@runs` one below.
 - Single-run assertion steps are rejected when `@runs(N)` has N above 1. The rejection happens when the step executes, after the N runs have been driven. A single run that fails also fails its `When` step.
 - Steps dedicated to absence, upper bounds, exact counts or aggregates must use `checkSensitive` or pass `sensitive = true`, because a late span could falsify a pass. Custom comparators and contributed phrases always do. `the run satisfies` and `the run matches shape` are not marked sensitive, whatever they assert.
 - Use the captured scenario context, never a new background context.
@@ -57,6 +59,7 @@ Scenario execution:
 Static checks:
 
 - A step matching no pattern is `unbound-step`; one matching several is `ambiguous-step`. The runner must use godog's `Strict` to agree on ambiguity.
+- `no-run` reports the first assertion in a scenario that no drive step precedes, matching the runner. Background steps count. It is not reported when an earlier step is unbound or ambiguous, since that step may be the intended `When` and already has a finding.
 - No feature files, an unreadable path and a parse failure are findings, not a clean result. A named file without the `.feature` suffix is skipped, with no finding as long as another feature file is found.
 - The other classes are `step-argument`, `unknown-target`, `bad-cel`, `unknown-shape`, `bad-runs-tag`, `no-features`, `path`, `read`, `parse`, `pattern-overlap` and `pattern-undecidable`.
 - `Intersects` verifies every positive answer against both patterns. It returns an error for patterns whose outer structure is not anchored as above, word boundaries, multi-line anchors, or a search over its state limit. An error never means "no overlap".

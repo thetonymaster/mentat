@@ -205,7 +205,7 @@ func TestToolsInOrderEmptyCell(t *testing.T) {
 				},
 			},
 			// toolsInOrder succeeds building the order slice; check() will fail
-			// because no drive has been run, but the row-guard itself should not error.
+			// because the driven run carries no trace, but the row-guard itself should not error.
 			wantErr:   true,           // check("sequence",...) will error — no evidence; guards still exercised
 			errSubNot: "has no cells", // a regression that fires the cell-guard on a valid row must be caught
 		},
@@ -261,7 +261,7 @@ func TestToolsInOrderEmptyCell(t *testing.T) {
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			w := &world{eng: eng}
+			w := &world{eng: eng, evs: []core.Evidence{{}}}
 			err := w.toolsInOrder(tt.tbl)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err=%v, wantErr=%v", err, tt.wantErr)
@@ -470,6 +470,7 @@ func TestSchemaStep(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := &world{eng: eng}
 			w.ev = core.Evidence{Output: core.Output{Body: []byte(tt.body)}}
+			w.evs = []core.Evidence{w.ev}
 			err := w.responseBodyMatchesSchema(&godog.DocString{Content: schema})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err=%v wantErr=%v", err, tt.wantErr)
@@ -1865,6 +1866,7 @@ func TestResultMeansStep(t *testing.T) {
 
 			w := &world{eng: eng}
 			w.ev = core.Evidence{Output: core.Output{Answer: "done"}}
+			w.evs = []core.Evidence{w.ev}
 
 			if err := tt.call(w); err != nil {
 				t.Fatalf("step returned error: %v", err)
@@ -1890,7 +1892,7 @@ func TestResultMeansDocNil(t *testing.T) {
 // directing the author to "the runs satisfy" — the same error every other
 // single-run result step produces under @runs(N>1).
 func TestResultMeansRejectedInMultirunScenario(t *testing.T) {
-	w := &world{n: 2}
+	w := &world{n: 2, evs: []core.Evidence{{}, {}}}
 	err := w.resultMeans("the answer is correct")
 	if err == nil {
 		t.Fatal("want @runs(2) guard error for single-run step, got nil")
@@ -1938,7 +1940,7 @@ func TestStepsThreadScenarioContext(t *testing.T) {
 		spy := &ctxSpyComparator{}
 		eng := buildEng(t, happyTrace(), engine.WithExtraComparator("ctx-spy", func(config.Config) (core.Comparator, error) { return spy, nil }))
 		ctx := context.WithValue(context.Background(), ctxMarkerKey{}, "scenario-marker")
-		w := &world{eng: eng, ctx: ctx}
+		w := &world{eng: eng, ctx: ctx, evs: []core.Evidence{{}}}
 		if err := w.check("ctx-spy", nil); err != nil {
 			t.Fatalf("check: %v", err)
 		}
