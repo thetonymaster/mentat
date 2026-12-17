@@ -117,10 +117,10 @@ from Tempo, and run **comparators** that assert how it behaved and what it produ
 
 ## Standing rules from shipped features
 
-Features 001–014 are shipped; 015 (CLI/`mentatctl` UX) is next on the roadmap. Retrospectives, with the
-measurements behind these rules, are in `docs/feature-history.md`: read the entry for an area
-before changing it, and add new retrospectives there. Keep nothing between the
-`<!-- SPECKIT -->` markers below; the agent-context hook overwrites that block.
+Features 001–014 are shipped; 015 (CLI/`mentatctl` UX) is next on the roadmap.
+Retrospectives, with the measurements behind these rules, are in
+`docs/feature-history.md`: read the entry for an area before changing it, and add new
+retrospectives there.
 
 **Facade**
 
@@ -173,14 +173,5 @@ before changing it, and add new retrospectives there. Keep nothing between the
 - `make ci` does not compile the e2e lane. After changing step registration or stdout, also
   run `go test -tags e2e ./e2e/` with the harness up.
 
-For additional context about technologies used, project structure, shell commands,
-and other important information, read `specs/` as history — each feature dir carries
-its `spec.md`, `plan.md`, `tasks.md`, and `contracts/`. When work is in flight, the
-current plan is the `plan.md` of the highest-numbered spec dir whose `tasks.md`
-still has unchecked tasks.
-
-<!-- SPECKIT START -->
-For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
-at specs/014-freeze-contributed-phrases/plan.md
-<!-- SPECKIT END -->
+`specs/` holds the design record of each shipped feature (requirements, decisions, research,
+contracts). Read it as history, not as current instructions.

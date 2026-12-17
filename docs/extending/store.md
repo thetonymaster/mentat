@@ -36,7 +36,7 @@ The correlator drives these four methods together, tag-first:
 ## Implementer obligations
 
 These are contract requirements, not style preferences. The seam guides are
-reviewed against the [constitution](../../.specify/memory/constitution.md).
+reviewed against the [constitution](../constitution.md).
 
 1. **Complete-or-loud (Constitution IV).** Return the *whole* trace forest or a
    wrapped, descriptive error — never a silently-empty store that looks like a

@@ -13,8 +13,3 @@ __pycache__/
 
 # Local
 .env
-
-# SpecKit — tooling (skills, scripts, templates, extensions, workflows, integration
-# manifests) is TRACKED so it is present in every git worktree, not just the original
-# checkout. Only transient per-feature working state stays ignored.
-/.specify/feature.json

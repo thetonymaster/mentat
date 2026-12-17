@@ -43,7 +43,7 @@ type RunResult struct {
 ## Implementer obligations
 
 These are contract requirements, not style preferences. The seam guides are
-reviewed against the [constitution](../../.specify/memory/constitution.md).
+reviewed against the [constitution](../constitution.md).
 
 1. **Tag-first correlation is your job (Constitution II).** The engine has
    already injected `spec.RunID` (and `spec.Tags`) *before* it calls you. You
