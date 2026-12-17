@@ -31,7 +31,7 @@ type shape struct {
 	computed ast.Expr // the runs-referencing operand
 	expected ast.Expr // the runs-free operand
 	iterVar  string   // iteration variable name from the macro, e.g. "r"
-	proj     ast.Expr // the projection/predicate argument of the macro
+	proj     ast.Expr // the macro's projection/predicate argument AS TRACKED: nested macro calls are kind-less placeholders (see expandedProjection)
 }
 
 // knownMacros is the aggregate macro set whose projection we can recover.
@@ -107,6 +107,25 @@ func analyze(src *ast.AST) (*shape, bool) {
 	}, true
 }
 
+// expandedProjection returns the expanded form of sh.proj, taken from the checked
+// computed operand. cel-go records macro arguments with every nested macro call replaced
+// by an Unspecified-kind node that carries only the call's ID, so the tracked projection
+// cannot be type-checked when it contains exists/all/has/filter/map. The macro expanders
+// splice the original argument, ID included, into the expansion, so the node with the
+// tracked projection's ID is the same expression with nested macros expanded.
+func expandedProjection(sh *shape) (ast.Expr, error) {
+	var found ast.Expr
+	ast.PostOrderVisit(sh.computed, ast.NewExprVisitor(func(e ast.Expr) {
+		if e.ID() == sh.proj.ID() {
+			found = e
+		}
+	}))
+	if found == nil {
+		return nil, fmt.Errorf("cel: projection of macro %q (expr id %d) not found in its expansion", sh.macro, sh.proj.ID())
+	}
+	return found, nil
+}
+
 // detailPlan holds the three cached sub-programs for a canonical aggregate comparison.
 type detailPlan struct {
 	macro       string
@@ -139,15 +158,19 @@ func buildDetailPlan(env *celgo.Env, src *ast.AST) (*detailPlan, error) {
 		// cannot fail. Guard kept for invariant-4 defense-in-depth.
 		return nil, fmt.Errorf("cel: building expected sub-program for macro %q: %w", sh.macro, err)
 	}
-	perRunExpr := buildPerRunMap(sh.iterVar, sh.proj, sh.macro)
+	proj, err := expandedProjection(sh)
+	if err != nil {
+		return nil, err
+	}
+	perRunExpr := buildPerRunMap(sh.iterVar, proj, sh.macro)
 	// The perRunExpr is freshly constructed (all IDs=0); use nil SourceInfo to avoid
 	// conflicts with the original expression's type/ref tables keyed by ID.
 	perRunPrg, err := subProgram(env, nil, perRunExpr)
 	if err != nil {
-		// Unreachable-by-construction: all identifiers in the deep-copied proj were
-		// env-declared at original compile time, so the from-scratch type-check of the
-		// constructed comprehension in the same env cannot fail. Guard kept for
-		// invariant-4 defense-in-depth.
+		// Not expected for a projection taken from the checked expansion: the same
+		// expression already type-checked under the same iteration variable. That holds
+		// only because expandedProjection replaced the tracked macro argument, whose
+		// nested-macro placeholders fail this check. Guard kept for invariant 4.
 		return nil, fmt.Errorf("cel: building per-run sub-program for macro %q: %w", sh.macro, err)
 	}
 	return &detailPlan{

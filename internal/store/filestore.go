@@ -28,16 +28,21 @@ type fixture struct {
 	} `json:"spans"`
 }
 
+// syntheticSpanID is the ID LoadFixture gives the span at index i: deterministic
+// for the same bytes and unique within one fixture, but not across fixtures.
+func syntheticSpanID(i int) string { return fmt.Sprintf("fixture-span-%d", i) }
+
 // LoadFixture parses a captured fixture into a Trace forest.
-// Parentage is by index; we store the parent span's Name as a synthetic ParentID.
+// Parentage is by index. The format carries no span ids, so each span gets a
+// synthetic ID derived from its index (see syntheticSpanID) and ParentID is the
+// parent's synthetic ID, empty on a root. Span names cannot serve as ids: they are
+// NOT unique within a fixture (happy.json repeats "chat claude-x").
 // parentIndex is required on every span (nil => hard error), -1 marks a root, and
 // any other value must be an in-range, non-self index. Fixtures may nest deeper
 // than one level (e.g. orderflow/payment_decline.json parents a span at index 3),
 // so after assigning parents we walk each span's parentIndex chain and reject any
 // chain that fails to terminate at a -1 root (a cycle), which would otherwise
-// yield a rootless non-forest. Span names are NOT globally unique within a
-// fixture (happy.json repeats "chat claude-x"), so the name-based ParentID stays
-// meaningful only because parentIndex — used here for validation — is unambiguous.
+// yield a rootless non-forest.
 func LoadFixture(data []byte) (*trace.Trace, error) {
 	var fx fixture
 	if err := json.Unmarshal(data, &fx); err != nil {
@@ -54,7 +59,7 @@ func LoadFixture(data []byte) (*trace.Trace, error) {
 		if err != nil {
 			return nil, fmt.Errorf("filestore: span %d (%q): %w", i, fs.Name, err)
 		}
-		spans[i] = &trace.Span{Name: fs.Name, Kind: kind, Status: status, Attrs: fs.Attrs}
+		spans[i] = &trace.Span{ID: syntheticSpanID(i), Name: fs.Name, Kind: kind, Status: status, Attrs: fs.Attrs}
 	}
 	for i, fs := range fx.Spans {
 		if fs.ParentIndex == nil {
@@ -73,7 +78,7 @@ func LoadFixture(data []byte) (*trace.Trace, error) {
 			// -1 is handled above, so only < -1 and >= len(spans) reach here.
 			return nil, fmt.Errorf("filestore: span %d (%q): parentIndex %d out of range [0,%d) (use -1 for root)", i, fs.Name, pi, len(spans))
 		default:
-			spans[i].ParentID = spans[pi].Name
+			spans[i].ParentID = spans[pi].ID
 		}
 	}
 	// Reachability: every parentIndex chain must terminate at a -1 root. Each

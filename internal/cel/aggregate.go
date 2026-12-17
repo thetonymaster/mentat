@@ -1,6 +1,7 @@
 package cel
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -90,6 +91,15 @@ func (p *AggregateProgram) Eval(vars map[string]any) (bool, error) {
 		return false, fmt.Errorf("cel: aggregate %q did not return bool, got %T", p.expr, out.Value())
 	}
 	return b, nil
+}
+
+// IsMissingField reports whether err is an evaluation failure caused by reading field
+// from a record that does not bind it. The comparator uses it to tell "this run has no
+// such value" from every other evaluation error. cel-go exports no type for this, but its
+// errors compare by exact message under errors.Is, so a field that merely shares a prefix
+// does not match.
+func IsMissingField(err error, field string) bool {
+	return errors.Is(err, errors.New("no such key: "+field))
 }
 
 // referencedFields returns the set of record field names the expression selects

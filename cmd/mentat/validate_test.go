@@ -448,6 +448,22 @@ func seedBadConfigCorpus(t *testing.T) (cfgPath, featuresDir string) {
 	return cfgPath, featuresDir
 }
 
+// seedShapeCorpusWithConfig writes the shape feature next to a config holding
+// cfgBody, or next to no config at all when cfgBody is empty. Either way the
+// expectations dir is unknowable, so no shape reference can be judged.
+func seedShapeCorpusWithConfig(t *testing.T, cfgBody string) (cfgPath, featuresDir string) {
+	t.Helper()
+	root := t.TempDir()
+	featuresDir = filepath.Join(root, "features")
+	mustMkdir(t, featuresDir)
+	mustWrite(t, filepath.Join(featuresDir, "shape.feature"), shapeFeature)
+	cfgPath = filepath.Join(root, "mentat.yaml")
+	if cfgBody != "" {
+		mustWrite(t, cfgPath, cfgBody)
+	}
+	return cfgPath, featuresDir
+}
+
 // seedLoadableShapeCorpus writes a valid config (researchbot target) whose
 // expectations dir loads cleanly (one real pattern), plus a feature referencing an
 // unknown shape — so unknown-shape is a GENUINE finding, not an artifact of an
@@ -468,7 +484,8 @@ func seedLoadableShapeCorpus(t *testing.T) (cfgPath, featuresDir string) {
 
 // TestValidateUnavailableSourceDoesNotBalloon proves an unavailable source is
 // reported once and never balloons into per-target/per-shape FALSE findings: a
-// config that fails to load must NOT flag every target as unknown-target, and a
+// config that fails to load must NOT flag every target as unknown-target, nor every
+// shape as unknown-shape (the config is what names the expectations dir), and a
 // malformed expectations dir must NOT flag every shape as unknown-shape. When a
 // source IS available the genuine check still fires.
 func TestValidateUnavailableSourceDoesNotBalloon(t *testing.T) {
@@ -484,6 +501,22 @@ func TestValidateUnavailableSourceDoesNotBalloon(t *testing.T) {
 			setup:       seedBadConfigCorpus,
 			wantPresent: []string{"config"},
 			wantAbsent:  []string{"unknown-target"},
+		},
+		{
+			name: "unreadable config suppresses unknown-shape",
+			setup: func(t *testing.T) (string, string) {
+				return seedShapeCorpusWithConfig(t, "")
+			},
+			wantPresent: []string{"config"},
+			wantAbsent:  []string{"unknown-shape", "unknown-target", "expectations"},
+		},
+		{
+			name: "invalid config suppresses unknown-shape",
+			setup: func(t *testing.T) (string, string) {
+				return seedShapeCorpusWithConfig(t, "targets:\n  bad:\n    max_concurrency: -3\n")
+			},
+			wantPresent: []string{"config"},
+			wantAbsent:  []string{"unknown-shape", "unknown-target", "expectations"},
 		},
 		{
 			name: "expectations load failure suppresses unknown-shape but keeps unknown-target",

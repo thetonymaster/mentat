@@ -2,6 +2,7 @@ package comparator
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -194,6 +195,210 @@ func TestAggregateBoundaryBindingGuard(t *testing.T) {
 			}
 			if v.Pass != tt.wantPass {
 				t.Fatalf("Pass=%v want %v (reasons %v)", v.Pass, tt.wantPass, v.Reasons)
+			}
+		})
+	}
+}
+
+// boundarySample is [200 ok, driver-failed, 500 ok]: run 1 never produced an Output.
+func boundarySample() []core.Evidence {
+	return []core.Evidence{
+		{RunID: "ok-200", Output: core.Output{Status: 200, Answer: "yes"}},
+		{RunID: "bad-run", Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: `engine: drive "x": boom`},
+		{RunID: "ok-500", Output: core.Output{Status: 500, Answer: "no"}},
+	}
+}
+
+// TestAggregateBoundaryGuardHonored pins the escape hatch R4 rule 3 advertises: an
+// expression that consults failed/failureKind may read boundary fields over a sample
+// containing a driver-failed run, and the verdict plus Detail come from evaluation.
+func TestAggregateBoundaryGuardHonored(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		expr       string
+		wantPass   bool
+		wantDetail *core.AggregateDetail // nil for a non-canonical expression; Expr filled from expr
+	}{
+		{
+			name:       "r.failed guard passes",
+			expr:       `rate(r, !r.failed && r.status == 200) >= 0.3`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "rate", Op: ">=", Computed: 1.0 / 3.0, Expected: 0.3, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			name:       "r.failed guard fails by verdict",
+			expr:       `rate(r, !r.failed && r.status == 200) >= 0.5`,
+			wantDetail: &core.AggregateDetail{Macro: "rate", Op: ">=", Computed: 1.0 / 3.0, Expected: 0.5, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			name:       "failureKind guard, reversed operands",
+			expr:       `1 == count(r, r.failureKind != "driver" && r.answer == "yes")`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 1, Expected: 1, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			name:       "guard written after the read",
+			expr:       `count(r, r.status == 200 && !r.failed) == 1`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 1, Expected: 1, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			name:       "ternary guard in a numeric macro",
+			expr:       `max(r, r.failed ? 0 : r.status) < 500`,
+			wantDetail: &core.AggregateDetail{Macro: "max", Op: "<", Computed: 500, Expected: 500, PerRun: []float64{200, 0, 500}},
+		},
+		{
+			name:       "guard around a nested macro",
+			expr:       `count(r, !r.failed && [200, 201].exists(s, s == r.status)) == 1`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 1, Expected: 1, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			// Unbound, not null or zero: presence is false on the driver-failed run only.
+			name:       "boundary field is absent on the driver-failed run",
+			expr:       `count(r, r.failed && has(r.exitCode)) == 0`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 0, Expected: 0, PerRun: []float64{0, 0, 0}},
+		},
+		{name: "runs.all guarded passes", expr: `runs.all(r, r.failed || r.status >= 200)`, wantPass: true},
+		{name: "runs.all guarded fails by verdict", expr: `runs.all(r, r.failed || r.status == 200)`},
+		{name: "runs.exists guarded fails by verdict", expr: `runs.exists(r, !r.failed && r.status == 404)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), boundarySample(), AggregateCELExpectation{Expr: tt.expr})
+			if err != nil {
+				t.Fatalf("Aggregate: %v", err)
+			}
+			if v.Pass != tt.wantPass {
+				t.Fatalf("Pass = %v, want %v (reasons %v)", v.Pass, tt.wantPass, v.Reasons)
+			}
+			if !tt.wantPass && len(v.Reasons) == 0 {
+				t.Errorf("failing verdict carries no reason")
+			}
+			if tt.wantDetail != nil {
+				tt.wantDetail.Expr = tt.expr
+			}
+			if !reflect.DeepEqual(v.Detail, tt.wantDetail) {
+				t.Errorf("Detail = %+v, want %+v", v.Detail, tt.wantDetail)
+			}
+		})
+	}
+}
+
+// TestAggregateBoundaryGuardIneffective pins the error when an expression mentions
+// failed/failureKind but still reads a boundary field of a driver-failed run: CEL's own
+// "no such key" names neither the run nor the cause. An evaluation failure with any other
+// cause must not be blamed on missing boundary output.
+func TestAggregateBoundaryGuardIneffective(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		evs     []core.Evidence
+		expr    string
+		want    []string
+		wantNot []string
+	}{
+		{
+			name: "guard on the wrong side of a disjunction",
+			evs:  boundarySample(),
+			expr: `rate(r, !r.failed || r.status == 200) >= 0.5`,
+			want: []string{"run 1 (bad-run) has no boundary output", "boom", `"status"`, "no such key: status"},
+		},
+		{
+			name: "guard on the wrong branch of a ternary",
+			evs:  boundarySample(),
+			expr: `mean(r, r.failed ? r.exitCode : 0) < 1.0`,
+			want: []string{"run 1 (bad-run) has no boundary output", `"exitCode"`, "no such key: exitCode"},
+		},
+		{
+			name: "guard in a separate runs.all does not cover the read",
+			evs:  boundarySample(),
+			expr: `runs.exists(r, r.failed) && runs.all(r, r.bodyText == "")`,
+			want: []string{"run 1 (bad-run) has no boundary output", `"bodyText"`, "no such key: bodyText"},
+		},
+		{
+			name: "every driver-failed run is listed, with the kind standing in for a missing message",
+			evs: append(boundarySample(),
+				core.Evidence{RunID: "kept", Failed: true, FailureKind: core.FailureKindResolve, Output: core.Output{Status: 200}},
+				failedEvidence("bad-two", core.FailureKindDriver)),
+			expr:    `rate(r, !r.failed || r.status == 200) >= 0.5`,
+			want:    []string{"run 1 (bad-run)", "run 4 (bad-two) has no boundary output (driver failed: driver)"},
+			wantNot: []string{"kept", "ok-200"},
+		},
+		{
+			name: "indexed read that static field detection cannot see",
+			evs:  boundarySample(),
+			expr: `rate(r, r["status"] == 200) >= 0.5`,
+			want: []string{"run 1 (bad-run) has no boundary output", `"status"`},
+		},
+		{
+			name:    "missing trace field on the driver-failed run is not blamed on the boundary",
+			evs:     boundarySample()[1:2],
+			expr:    `rate(r, (!r.failed && r.status == 200) || r.latencyMs < 10) >= 0.5`,
+			want:    []string{"no such key: latencyMs"},
+			wantNot: []string{"boundary output", "effective r.failed guard"},
+		},
+		{
+			name:    "division by zero is not blamed on the boundary",
+			evs:     boundarySample(),
+			expr:    `sum(r, r.failed ? 1 / 0 : r.status) > 0`,
+			want:    []string{"division by zero"},
+			wantNot: []string{"boundary output", "effective r.failed guard"},
+		},
+		{
+			name:    "missing status key with no driver-failed run is not blamed on one",
+			evs:     boundarySample()[:1],
+			expr:    `rate(r, !r.failed && {"other": 1}["status"] == 1) >= 0.5`,
+			want:    []string{"no such key: status"},
+			wantNot: []string{"boundary output", "effective r.failed guard"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), tt.evs, AggregateCELExpectation{Expr: tt.expr})
+			if err == nil {
+				t.Fatalf("want an error, got verdict %+v", v)
+			}
+			for _, sub := range tt.want {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q missing %q", err, sub)
+				}
+			}
+			for _, sub := range tt.wantNot {
+				if strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q must not contain %q", err, sub)
+				}
+			}
+		})
+	}
+}
+
+// TestAggregateBoundaryUnguardedStaysStatic pins that an expression mentioning neither
+// failed nor failureKind is refused before evaluation, even where CEL would short-circuit
+// past the driver-failed run and return a verdict.
+func TestAggregateBoundaryUnguardedStaysStatic(t *testing.T) {
+	t.Parallel()
+	const want = `aggregate-cel: run 1 (bad-run) has no boundary output (driver failed: engine: drive "x": boom); guard with r.failed or fix the run`
+	for _, expr := range []string{
+		`rate(r, r.status == 200) >= 0.5`,
+		`mean(r, r.exitCode) < 1.0`,
+		`count(r, r.answer == "yes") == 1`,
+		`rate(r, has(r.bodyText)) >= 0.5`,
+		`runs.exists(r, r.status == 200)`, // run 0 already satisfies it
+		`runs.all(r, r.status == 500)`,    // run 0 already refutes it
+	} {
+		t.Run(expr, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), boundarySample(), AggregateCELExpectation{Expr: expr})
+			if err == nil {
+				t.Fatalf("want an error, got verdict %+v", v)
+			}
+			if err.Error() != want {
+				t.Errorf("error = %q, want %q", err, want)
 			}
 		})
 	}

@@ -63,6 +63,8 @@ func traceIDs(tr *trace.Trace) []string {
 }
 
 // FormatForest renders the span forest as an indented tree, highlighting gen_ai attrs.
+// A span that is its own ancestor is an error, returned before anything is written:
+// a custom store can return such parentage, and walking it would never end.
 func FormatForest(tr *trace.Trace, w io.Writer) error {
 	if tr == nil {
 		if _, err := fmt.Fprintln(w, "(no trace)"); err != nil {
@@ -70,12 +72,18 @@ func FormatForest(tr *trace.Trace, w io.Writer) error {
 		}
 		return nil
 	}
-	if _, err := fmt.Fprintf(w, "Run %s (%d spans, %d root trace(s))\n\n", tr.RunID, len(tr.Spans), len(tr.Roots)); err != nil {
-		return fmt.Errorf("ctl: format forest header run %s: %w", tr.RunID, err)
-	}
 	byParent := map[string][]*trace.Span{}
 	for _, s := range tr.Spans {
-		byParent[s.ParentID] = append(byParent[s.ParentID], s)
+		// An empty ParentID means "no parent", not "child of the span whose ID is empty".
+		if s.ParentID != "" {
+			byParent[s.ParentID] = append(byParent[s.ParentID], s)
+		}
+	}
+	if s := ownAncestor(tr.Spans, byParent); s != nil {
+		return fmt.Errorf("ctl: format forest run %s: span %q (id %q, parent id %q) is its own ancestor", tr.RunID, s.Name, s.ID, s.ParentID)
+	}
+	if _, err := fmt.Fprintf(w, "Run %s (%d spans, %d root trace(s))\n\n", tr.RunID, len(tr.Spans), len(tr.Roots)); err != nil {
+		return fmt.Errorf("ctl: format forest header run %s: %w", tr.RunID, err)
 	}
 	var emit func(s *trace.Span, depth int) error
 	emit = func(s *trace.Span, depth int) error {
@@ -103,6 +111,39 @@ func FormatForest(tr *trace.Trace, w io.Writer) error {
 	for _, r := range tr.Roots {
 		if err := emit(r, 0); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ownAncestor returns the first span, in spans order, found to be reachable from
+// itself through byParent (parent ID → children), or nil when there is no cycle.
+func ownAncestor(spans []*trace.Span, byParent map[string][]*trace.Span) *trace.Span {
+	const (
+		onPath = iota + 1
+		done
+	)
+	state := make(map[*trace.Span]int, len(spans))
+	var visit func(s *trace.Span) *trace.Span
+	visit = func(s *trace.Span) *trace.Span {
+		switch state[s] {
+		case onPath:
+			return s
+		case done:
+			return nil
+		}
+		state[s] = onPath
+		for _, c := range byParent[s.ID] {
+			if found := visit(c); found != nil {
+				return found
+			}
+		}
+		state[s] = done
+		return nil
+	}
+	for _, s := range spans {
+		if found := visit(s); found != nil {
+			return found
 		}
 	}
 	return nil
