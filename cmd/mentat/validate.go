@@ -29,7 +29,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(stdout, "usage: mentat validate [paths...] [--config FILE] [--format text|json]\n\n"+
 			"Statically checks feature files: step binding, step arguments, target and shape\n"+
-			"references, CEL expressions and @runs tags. Drives no SUT and contacts no store.\n\n"+
+			"references, CEL expressions, @runs tags, and assertions that no When step precedes.\n"+
+			"Drives no SUT and contacts no store.\n\n"+
 			"A step carrying an argument its definition cannot receive is reported: the runner\n"+
 			"discards such an argument in silence, so the step would assert something you did\n"+
 			"not write. This can fail a suite that passed before the check existed.\n\n"+

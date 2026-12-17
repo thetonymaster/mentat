@@ -287,7 +287,15 @@ func (w *world) checkSensitive(name string, exp core.Expectation) error {
 // attaches the completeness qualifier when sensitive AND the target's contract is
 // bounded. Judge usage and any attached qualifiers are recorded on the world BEFORE
 // the pass/fail branch so a failing verdict still accounts for both.
+//
+// It refuses to run before anything was driven: w.ev would be a zero-valued Evidence,
+// which assertions such as `the result equals ""` accept, so the scenario would pass
+// having observed nothing. That guard precedes the @runs one, whose message says only
+// the first run is evaluated, which is untrue when there is none.
 func (w *world) checkExp(name string, exp core.Expectation, sensitive bool) error {
+	if len(w.evs) == 0 {
+		return fmt.Errorf("%s: no run driven; use a When ... step first", name)
+	}
 	if w.n > 1 {
 		return fmt.Errorf("single-run step in a @runs(%d) scenario evaluates only the first run; use \"the runs satisfy\" for assertions across all runs", w.n)
 	}

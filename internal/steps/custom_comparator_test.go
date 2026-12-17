@@ -411,7 +411,7 @@ func TestCustomComparatorRejectsNilExpectation(t *testing.T) {
 		// guard rejects nil, not emptiness.
 		cmp := &revenueShape{}
 		eng := customComparatorEngine(t, withComparator("revenue-shape", cmp))
-		w := &world{eng: eng, ctx: context.Background(), target: "bot"}
+		w := &world{eng: eng, ctx: context.Background(), target: "bot", evs: []core.Evidence{{}}}
 
 		if err := w.comparatorSatisfiedByDoc("revenue-shape", &godog.DocString{Content: `{}`}); err != nil {
 			t.Fatalf("a zero-valued expectation is valid and must reach Compare: %v", err)
@@ -476,7 +476,7 @@ func TestCustomComparatorIsCompletenessSensitive(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cmp := &revenueShape{}
 			eng := sensitivityEngine(t, tt.mode, cmp)
-			w := &world{eng: eng, ctx: context.Background(), target: "web", ev: ev}
+			w := &world{eng: eng, ctx: context.Background(), target: "web", ev: ev, evs: []core.Evidence{ev}}
 
 			doc := &godog.DocString{Content: `{"min": 4, "currency": "USD"}`}
 			if err := w.comparatorSatisfiedByDoc("revenue-shape", doc); err != nil {

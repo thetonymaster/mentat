@@ -126,6 +126,7 @@ func (s SuiteCheck) Feature(path string) []Finding {
 	for _, pk := range gherkin.Pickles(*doc, path, gen) {
 		out = append(out, RunsTagFindings(pk.Tags, src)...)
 		out = append(out, StepBindingFindings(s.Patterns, pk.Steps, src)...)
+		out = append(out, NoRunFindings(s.Patterns, pk.Steps, src)...)
 		if s.CheckTargets {
 			out = append(out, TargetFindings(s.Targets, pk.Steps, src)...)
 		}

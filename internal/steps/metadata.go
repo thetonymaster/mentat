@@ -27,7 +27,27 @@ type stepDef struct {
 	// It is a selector (not the method value itself) because handlers are methods
 	// on the per-scenario *world, resolved against that world at registration time.
 	handler func(w *world) any
+	// effect says what executing the step does to the scenario. Its zero value is
+	// effectAssert, so only the few rows that do something else carry it.
+	effect stepEffect
 }
+
+// stepEffect classifies a built-in step for the `no-run` check, which needs to know
+// which steps judge a run and which produce one. Comparator-contributed phrases have no
+// row and are always assertions.
+//
+// A drive row that forgets its mark would make that check reject valid features, so
+// TestStepEffectsMatchWhatHandlersDo executes every handler and compares.
+type stepEffect int
+
+const (
+	// effectAssert judges a run that an earlier step drove.
+	effectAssert stepEffect = iota
+	// effectSetup configures the scenario and neither drives nor judges.
+	effectSetup
+	// effectDrive drives the target, giving later assertions something to judge.
+	effectDrive
+)
 
 // StepDoc is the exported, handler-free view of one stepDefs row: the group,
 // registered pattern, human summary, and one valid example. It is what `mentat
@@ -122,6 +142,7 @@ var stepDefs = []stepDef{
 		summary: "Selects the agent or service target that subsequent When steps drive.",
 		example: `Given the agent target "researchbot"`,
 		handler: func(w *world) any { return w.target_ },
+		effect:  effectSetup,
 	},
 	{
 		group:   "Drive",
@@ -129,6 +150,7 @@ var stepDefs = []stepDef{
 		summary: "Drives the target with a named scenario argument.",
 		example: `When I run scenario "quarterly-report"`,
 		handler: func(w *world) any { return w.runScenario },
+		effect:  effectDrive,
 	},
 	{
 		group:   "Drive",
@@ -136,6 +158,7 @@ var stepDefs = []stepDef{
 		summary: "Drives the target with a free-text prompt argument.",
 		example: `When I run the agent with prompt "Summarize Q3 revenue"`,
 		handler: func(w *world) any { return w.runPrompt },
+		effect:  effectDrive,
 	},
 	{
 		group:   "Drive",
@@ -143,6 +166,7 @@ var stepDefs = []stepDef{
 		summary: "Drives an HTTP target, sending the docstring as the request body.",
 		example: "When I send the request with body:\n  \"\"\"\n  {\"amount\": 42}\n  \"\"\"",
 		handler: func(w *world) any { return w.sendRequestBodyDoc },
+		effect:  effectDrive,
 	},
 	{
 		group:   "Drive",
@@ -150,6 +174,7 @@ var stepDefs = []stepDef{
 		summary: "Drives an HTTP target, sending a fixture file (relative to the feature dir, or absolute) as the request body.",
 		example: `When I send the request with body fixture "bodies/order.json"`,
 		handler: func(w *world) any { return w.sendRequestBodyFixture },
+		effect:  effectDrive,
 	},
 
 	// --- sequence ---

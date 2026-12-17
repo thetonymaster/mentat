@@ -69,9 +69,9 @@ go run ./cmd/mentat validate --format json
   `go generate ./...` and a drift test keeps that file byte-identical — the reference
   can never fall out of sync with the registered steps.
 - **Validate.** `mentat validate [paths...]` runs the authoring prechecks statically —
-  step binding, CEL precompilation, shape patterns, targets, expectations — over the
-  feature corpus without driving a SUT or contacting a store/judge (no network by
-  construction). It reports **all** findings and exits 1 on any (or when no feature
+  step binding, CEL precompilation, shape patterns, targets, expectations, assertions
+  that no `When` step precedes — over the feature corpus without driving a SUT or
+  contacting a store/judge (no network by construction). It reports **all** findings and exits 1 on any (or when no feature
   files are found), 0 when clean. `--format json` emits
   `{"findings":[{"file","line","class","message"}]}`.
 

@@ -54,7 +54,7 @@ Checks feature files without running them. Defaults: `features`, `mentat.yaml`,
 
 Text findings are `file:line: [class] message`; JSON is `{"findings": [...]}`.
 Classes: `config`, `expectations`, `path`, `no-features`, `read`, `parse`,
-`bad-runs-tag`, `unbound-step`, `ambiguous-step`, `step-argument`,
+`bad-runs-tag`, `unbound-step`, `ambiguous-step`, `no-run`, `step-argument`,
 `unknown-target`, `unknown-shape`, `bad-cel`.
 
 ## Invariants

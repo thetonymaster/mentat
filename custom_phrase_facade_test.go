@@ -392,6 +392,43 @@ func TestValidateSeesContributedPhrases(t *testing.T) {
 	}
 }
 
+// TestValidateReportsAContributedAssertionWithoutARun pins CO-1 at the library entry
+// point, for a phrase only an engine-aware validator can recognise as an assertion.
+func TestValidateReportsAContributedAssertionWithoutARun(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "norun.feature")
+	if err := os.WriteFile(path, []byte(`Feature: no run
+  Scenario: nothing is driven
+    Given the agent target "bot"
+    Then the revenue floor is 4 USD
+`), 0o600); err != nil {
+		t.Fatalf("write feature: %v", err)
+	}
+	b := newBus()
+	findings, err := mentat.Validate(context.Background(), mentat.Config{
+		Store:   phraseRegistryName,
+		Targets: map[string]mentat.Target{"bot": {Adapter: phraseRegistryName, Command: []string{"noop"}, MaxConcurrency: 1}},
+		Poll:    mentat.PollSpec{Interval: "1ms", StableFor: 1},
+	},
+		mentat.WithFeatures(path),
+		mentat.WithDriver(phraseRegistryName, func(mentat.Config) (mentat.Driver, error) {
+			return busDriver{bus: b, answer: "ok"}, nil
+		}),
+		mentat.WithStore(phraseRegistryName, func(mentat.Config) (mentat.TraceStore, error) {
+			return busStore{bus: b}, nil
+		}),
+		mentat.WithComparator("revenue-shape", func(mentat.Config) (mentat.Comparator, error) {
+			return &phraseRevenue{}, nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Class != "no-run" || findings[0].Line != 4 {
+		t.Errorf("want exactly one no-run finding at line 4, got %+v", findings)
+	}
+}
+
 // TestValidateStillReportsGenuinelyUnboundSteps is the other half, and the one that
 // keeps the first honest. An engine-aware validator that reported nothing would also
 // pass the test above — so a genuinely misspelled step must still be caught.
