@@ -67,9 +67,11 @@ jobs:
       # Scenarios are I/O-bound (each waits on Tempo trace ingestion), so -parallel
       # overrides the GOMAXPROCS default to overlap their waits. A single mentat
       # binary is built once in TestMain and reused across scenarios. Same direct
-      # invocation as ci.yml:116 — there is no e2e make target, and adding one here
+      # invocation as ci.yml:118 — there is no e2e make target, and adding one here
       # would create a second, divergent invocation path.
-      - run: go test -tags e2e ./e2e/ -v -parallel 16
+      # -count=1: Go does not track the sources of that subprocess-built binary, so
+      # without it a restored cache can replay a pass for code that never ran.
+      - run: go test -count=1 -tags e2e ./e2e/ -v -parallel 16
       # Teardown below is `down -v`, which destroys the Tempo/Collector volumes.
       # Dump the stack's logs first on failure, or a red run leaves nothing to
       # diagnose but the test output — and trace-ingestion failures live in
