@@ -392,7 +392,7 @@ func TestCustomComparatorRejectsNilExpectation(t *testing.T) {
 	t.Run("nil expectation from a tolerant comparator does not pass", func(t *testing.T) {
 		cmp := &nilTolerantComparator{}
 		eng := customComparatorEngine(t, withComparator("nil-tolerant", cmp))
-		w := &world{eng: eng, ctx: context.Background(), target: "bot"}
+		w := &world{eng: eng, ctx: context.Background(), target: "bot", evs: []core.Evidence{{}}}
 
 		err := w.comparatorSatisfiedByDoc("nil-tolerant", &godog.DocString{Content: `{}`})
 		if err == nil {
