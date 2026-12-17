@@ -136,17 +136,8 @@ func TestFactoriesCannotChangeTheEnginesConfig(t *testing.T) {
 	}
 }
 
-// headerWriter is a custom driver that adds a header to the spec it is given.
-type headerWriter struct{ seen []int }
-
-func (d *headerWriter) Run(_ context.Context, spec core.RunSpec) (core.RunResult, error) {
-	d.seen = append(d.seen, len(spec.HTTP.Headers))
-	spec.HTTP.Headers[fmt.Sprintf("X-Run-%d", len(d.seen))] = "1"
-	return core.RunResult{}, nil
-}
-
 // TestDriverCannotChangeLaterRuns gives a driver a header map it may write to: the change
-// must not reach the next run, nor race with a parallel one.
+// must not reach the next run.
 func TestDriverCannotChangeLaterRuns(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -154,7 +145,13 @@ func TestDriverCannotChangeLaterRuns(t *testing.T) {
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-x").Times(2)
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(&trace.Trace{Spans: []*trace.Span{{Name: "root"}}}, nil).Times(2)
-	drv := &headerWriter{}
+	var seen []int // headers each run started with
+	drv := mocks.NewMockDriver(ctrl)
+	drv.EXPECT().Run(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, spec core.RunSpec) (core.RunResult, error) {
+		seen = append(seen, len(spec.HTTP.Headers))
+		spec.HTTP.Headers[fmt.Sprintf("X-Run-%d", len(seen))] = "1"
+		return core.RunResult{}, nil
+	}).Times(2)
 	eng, err := Build(mustResolve(t, config.Config{Targets: map[string]config.Target{
 		"svc": {Adapter: "writer", HTTP: config.HTTP{Headers: map[string]string{"A": "1"}}, MaxConcurrency: 1},
 	}}), mocks.NewMockTraceStore(ctrl), cor,
@@ -165,7 +162,7 @@ func TestDriverCannotChangeLaterRuns(t *testing.T) {
 	if _, err := eng.DriveN(context.Background(), "svc", nil, 2, false); err != nil {
 		t.Fatalf("DriveN: %v", err)
 	}
-	if !slices.Equal(drv.seen, []int{1, 1}) {
-		t.Errorf("headers seen per run = %v, want [1 1]: the first run's header leaked into the second", drv.seen)
+	if !slices.Equal(seen, []int{1, 1}) {
+		t.Errorf("headers seen per run = %v, want [1 1]: the first run's header leaked into the second", seen)
 	}
 }
