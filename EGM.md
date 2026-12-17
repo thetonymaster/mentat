@@ -32,7 +32,7 @@ Invariants:
 - **A failing scenario is not a `Run` error.** It is `Results` with `Failed > 0`. An error means the harness or composition failed, judge calls could not be priced, a requested report could not be written, or the judge budget was exceeded. In the last two cases the completed `Results` are returned with the error. If pricing fails, `Results` is empty and no report is written.
 - **Feature paths are required.** `Run` and `Validate` return an error without `WithFeatures`; there is no default directory.
 - **The caller's `Config` is not modified.** `Targets` is copied before `config.Resolve` writes to it. Removing that copy would also make concurrent runs that share a `Config` race.
-- **`Run` and `Validate` must build the same engine.** They share `engineOptions`, but `Run` repeats the rest of the composition found in `buildEngineForInspection`, so change both together.
+- **`Run`, `Validate` and `StepReference` must build the same engine.** All three compose it through `buildEngine`; do not add a second path. `Validate` and `StepReference` also refuse to start on a cancelled context, while `Run` returns `Results` marked interrupted.
 - **Godog runs with `Strict` on.** Without it, a step matching two patterns would silently use the first one.
 - **Library mode is silent.** Nothing is narrated or written to files unless an option asks for it.
 - **The public surface is pinned by tests.** `surface_test.go` compares it with `specs/007-public-extension-api/contracts/public-surface.golden`.

@@ -13,8 +13,8 @@ A name-keyed registry for the pluggable seams. The composition functions in [`in
 | Comparator | `RegisterComparator` | `Comparator` | `Comparators` |
 | Aggregate comparator | `RegisterAggregateComparator` | `AggregateComparator` | none |
 | Matcher | `RegisterMatcher` | `Matcher` | none |
-| Judge (factory) | `RegisterJudge` | `Judge` | none |
-| Store (factory) | `RegisterStore` | `Store` | none |
+| Judge (factory) | `RegisterJudge` | `Judge` | `Judges` |
+| Store (factory) | `RegisterStore` | `Store` | `Stores` |
 | Reporter | `RegisterReporter` | `Reporter` | `Reporters` |
 
 Correlators are not registered; they are passed to `engine.Build`.

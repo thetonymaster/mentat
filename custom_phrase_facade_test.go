@@ -1115,9 +1115,9 @@ func quotedAfter(t *testing.T, s, marker string) string {
 //
 // # The facade cannot observe the defect 014 fixes
 //
-// Measured against this tree: mentat.Run builds its engine at run.go:344;
-// mentat.Validate and mentat.StepReference each build their own through
-// buildEngineForInspection (run.go:682). Three entry points, three engines, and each
+// Measured against this tree: mentat.Run, mentat.Validate and
+// mentat.StepReference each build their own engine through one shared function,
+// buildEngine in run.go. Three entry points, three engines, and each
 // one consults the phrase seam exactly once — both before 014 (at the surface, inside
 // resolvePhrases) and after it (at composition, inside engine.Build). The facade
 // exposes no engine handle, so no two surfaces can share one engine here.

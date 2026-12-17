@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	mentat "github.com/thetonymaster/mentat"
 )
 
 // mustWrite writes body to path, failing the test on error.
@@ -292,7 +295,7 @@ func TestValidateJSONFormat(t *testing.T) {
 
 // TestValidateNoNetwork proves validate is static: the seeded config points Tempo
 // at an unreachable endpoint and declares store: tempo, yet validate resolves
-// every finding offline — it never builds or dials a store/driver/correlator.
+// every finding offline — it never builds a store or correlator, nor runs a driver.
 func TestValidateNoNetwork(t *testing.T) {
 	t.Parallel()
 	cfgPath, featuresDir, _ := seedDefectCorpus(t)
@@ -676,6 +679,8 @@ func TestValidateUsageStatesTheContributedPhraseLimit(t *testing.T) {
 		"Comparator-contributed",
 		"compiled binary",
 		"library entry point",
+		"WithDriver, WithStore or WithJudge",
+		"mentat.Validate",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate --help does not mention %q; the limit is a trap unless it is documented where a user meets it\n%s", want, got)
@@ -711,6 +716,10 @@ func TestValidateUsageListsTheChecksItPerforms(t *testing.T) {
 		"shape",
 		"CEL",
 		"@runs",
+		"adapters",
+		"store",
+		"judge backend",
+		"poll durations",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate --help does not name the %q check it performs\n%s", want, got)
@@ -742,5 +751,154 @@ func TestValidateReportsAssertionWithoutARun(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), feature+":4: [no-run] ") || !strings.Contains(out.String(), "validate: 1 issue(s) found") {
 		t.Errorf("want exactly one no-run finding at line 4, got:\n%s", out.String())
+	}
+}
+
+// TestValidateReportsConfigsRunRefuses pins CO-3 at the binary: validate must not certify
+// a config that run refuses while building the engine. Each row runs BOTH over one config
+// that loads cleanly, so a row cannot describe a defect that run does not have.
+func TestValidateReportsConfigsRunRefuses(t *testing.T) {
+	t.Parallel()
+	const okTarget = "targets:\n  researchbot:\n    adapter: shell\n    command: [echo, hi]\n"
+	tests := []struct {
+		name   string
+		config string
+		// wantFindings holds, in output order, the substrings of each expected finding.
+		wantFindings [][]string
+		wantRunErr   string
+	}{
+		{
+			name:         "adapter with no driver",
+			config:       "targets:\n  researchbot:\n    adapter: kafka\n",
+			wantFindings: [][]string{{`target "researchbot"`, `adapter "kafka"`, "(registered: http, shell)", "WithDriver", "mentat.Validate"}},
+			wantRunErr:   `adapter "kafka" has no registered driver`,
+		},
+		{
+			name:         "target with no adapter",
+			config:       "targets:\n  researchbot:\n    command: [echo, hi]\n",
+			wantFindings: [][]string{{`target "researchbot"`, `adapter ""`, "(registered: http, shell)"}},
+			wantRunErr:   `adapter "" has no registered driver`,
+		},
+		{
+			name:         "unknown store",
+			config:       "store: telepathy\n" + okTarget,
+			wantFindings: [][]string{{`unknown store "telepathy"`, "(registered: file, tempo)", "WithStore", "mentat.Validate"}},
+			wantRunErr:   `unknown store "telepathy"`,
+		},
+		{
+			name:         "unknown judge backend",
+			config:       "judge:\n  backend: oracle\n" + okTarget,
+			wantFindings: [][]string{{`unknown judge backend "oracle"`, "(registered: claude)", "WithJudge", "mentat.Validate"}},
+			wantRunErr:   `unknown judge backend "oracle"`,
+		},
+		{
+			name:         "malformed poll interval",
+			config:       "poll:\n  interval: soon\n" + okTarget,
+			wantFindings: [][]string{{"poll.interval", `"soon"`}},
+			wantRunErr:   "poll.interval",
+		},
+		{
+			name:         "malformed poll timeout",
+			config:       "poll:\n  timeout: later\n" + okTarget,
+			wantFindings: [][]string{{"poll.timeout", `"later"`}},
+			wantRunErr:   "poll.timeout",
+		},
+		{
+			name: "every defect is reported, in a fixed order",
+			config: "store: telepathy\njudge:\n  backend: oracle\npoll:\n  interval: soon\n  timeout: later\n" +
+				"targets:\n  zeta:\n    adapter: kafka\n  researchbot:\n    adapter: shell\n  alpha:\n    adapter: nats\n",
+			wantFindings: [][]string{
+				{`target "alpha"`, `adapter "nats"`},
+				{`target "zeta"`, `adapter "kafka"`},
+				{"poll.interval"},
+				{"poll.timeout"},
+				{`unknown judge backend "oracle"`},
+				{`unknown store "telepathy"`},
+			},
+			wantRunErr: "poll.interval",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			feature := filepath.Join(root, "clean.feature")
+			mustWrite(t, feature, cleanFeature)
+			cfgPath := filepath.Join(root, "mentat.yaml")
+			mustWrite(t, cfgPath, tt.config)
+
+			cfg, err := mentat.LoadConfig(cfgPath)
+			if err != nil {
+				t.Fatalf("the config must load, or this row tests the loader: %v", err)
+			}
+			if _, err := mentat.Run(context.Background(), cfg, mentat.WithFeatures(feature)); err == nil || !strings.Contains(err.Error(), tt.wantRunErr) {
+				t.Fatalf("Run error = %v, want it to contain %q", err, tt.wantRunErr)
+			}
+
+			var out bytes.Buffer
+			code, err := validateCmd([]string{"--config", cfgPath, feature}, &out)
+			if err != nil {
+				t.Fatalf("validateCmd error: %v", err)
+			}
+			if code != 1 {
+				t.Errorf("exit = %d, want 1", code)
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			lines = lines[:len(lines)-1] // the summary line
+			if len(lines) != len(tt.wantFindings) {
+				t.Fatalf("got %d findings, want %d:\n%s", len(lines), len(tt.wantFindings), out.String())
+			}
+			for i, wants := range tt.wantFindings {
+				for _, want := range append([]string{cfgPath + ":0: [config] "}, wants...) {
+					if !strings.Contains(lines[i], want) {
+						t.Errorf("finding %d = %q, want it to contain %q", i, lines[i], want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestValidateUnloadableConfigIsOneFinding proves a config that does not load is reported
+// once: the composition checks need a resolved config, so they must not add findings.
+func TestValidateUnloadableConfigIsOneFinding(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	feature := filepath.Join(root, "clean.feature")
+	mustWrite(t, feature, cleanFeature)
+	cfgPath := filepath.Join(root, "mentat.yaml")
+	mustWrite(t, cfgPath, "store: telepathy\npoll:\n  interval: soon\ntargets:\n  researchbot:\n    adapter: kafka\n    max_concurrency: -3\n")
+
+	var out bytes.Buffer
+	code, err := validateCmd([]string{"--config", cfgPath, feature}, &out)
+	if err != nil {
+		t.Fatalf("validateCmd error: %v", err)
+	}
+	if code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "max_concurrency") || !strings.Contains(out.String(), "validate: 1 issue(s) found") {
+		t.Errorf("want only the load failure, got:\n%s", out.String())
+	}
+}
+
+// TestValidateFileStoreNeedsNoFixtures pins a deliberate difference from run: validate
+// does not read the file store's directory, because fixtures may be captured after the
+// specs are checked. run still refuses a missing one.
+func TestValidateFileStoreNeedsNoFixtures(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	feature := filepath.Join(root, "clean.feature")
+	mustWrite(t, feature, cleanFeature)
+	cfgPath := filepath.Join(root, "mentat.yaml")
+	mustWrite(t, cfgPath, "store: file\nstorePath: "+filepath.Join(root, "absent")+"\ntargets:\n  researchbot:\n    adapter: shell\n")
+
+	var out bytes.Buffer
+	code, err := validateCmd([]string{"--config", cfgPath, feature}, &out)
+	if err != nil {
+		t.Fatalf("validateCmd error: %v", err)
+	}
+	if code != 0 {
+		t.Errorf("exit = %d, want 0\n%s", code, out.String())
 	}
 }

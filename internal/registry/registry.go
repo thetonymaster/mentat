@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -182,6 +184,14 @@ func (r *Registry) Judge(name string) (JudgeFactory, bool) {
 	return f, ok
 }
 
+// Judges returns the registered judge backend names in sorted order, so an unknown-name
+// error can list the alternatives.
+func (r *Registry) Judges() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.judges))
+}
+
 // RegisterStore registers a TraceStore factory under the given name.
 func (r *Registry) RegisterStore(name string, f StoreFactory) {
 	r.register(func() { r.stores[name] = f })
@@ -193,6 +203,14 @@ func (r *Registry) Store(name string) (StoreFactory, bool) {
 	defer r.mu.RUnlock()
 	f, ok := r.stores[name]
 	return f, ok
+}
+
+// Stores returns the registered store names in sorted order, so an unknown-name error
+// can list the alternatives.
+func (r *Registry) Stores() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.stores))
 }
 
 // --- Reporters: per-engine, like every other seam -----------------------------

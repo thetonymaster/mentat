@@ -19,17 +19,31 @@ const (
 	defaultPollStableFor = 3
 )
 
-// pollConfig resolves cfg.Poll into a correlate.PollConfig, applying the named
-// defaults for empty/zero fields. A malformed duration is a returned, field-named
-// error — library code never os.Exit, unlike the old main.go parseDur helper.
+// pollConfig resolves cfg.Poll, reporting only the first problem.
 func pollConfig(cfg config.Config) (correlate.PollConfig, error) {
+	pc, errs := resolvePoll(cfg)
+	if len(errs) > 0 {
+		return correlate.PollConfig{}, errs[0]
+	}
+	return pc, nil
+}
+
+// resolvePoll resolves cfg.Poll into a correlate.PollConfig, applying the named
+// defaults for empty/zero fields. Every malformed duration is returned as a field-named
+// error, and the PollConfig is meaningful only when there are none. Library code never
+// calls os.Exit, unlike the old main.go parseDur helper.
+func resolvePoll(cfg config.Config) (correlate.PollConfig, []error) {
+	var errs []error
 	interval, err := parseDur(cfg.Poll.Interval, defaultPollInterval)
 	if err != nil {
-		return correlate.PollConfig{}, fmt.Errorf("poll.interval: %w", err)
+		errs = append(errs, fmt.Errorf("poll.interval: %w", err))
 	}
 	timeout, err := parseDur(cfg.Poll.Timeout, defaultPollTimeout)
 	if err != nil {
-		return correlate.PollConfig{}, fmt.Errorf("poll.timeout: %w", err)
+		errs = append(errs, fmt.Errorf("poll.timeout: %w", err))
+	}
+	if len(errs) > 0 {
+		return correlate.PollConfig{}, errs
 	}
 	stableFor := cfg.Poll.StableFor
 	if stableFor == 0 {

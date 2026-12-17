@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,6 +92,24 @@ func TestDrivers(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("Drivers() = %v, want %v", got, want)
 		}
+	}
+}
+
+// TestStoresAndJudgesAreListedSorted proves both listings name every registration in
+// sorted order, since unknown-name errors print them.
+func TestStoresAndJudgesAreListedSorted(t *testing.T) {
+	t.Parallel()
+	reg := New()
+	for _, name := range []string{"zeta", "alpha", "mid"} {
+		reg.RegisterStore(name, nil)
+		reg.RegisterJudge(name, nil)
+	}
+	want := []string{"alpha", "mid", "zeta"}
+	if got := reg.Stores(); !slices.Equal(got, want) {
+		t.Errorf("Stores() = %v, want %v", got, want)
+	}
+	if got := reg.Judges(); !slices.Equal(got, want) {
+		t.Errorf("Judges() = %v, want %v", got, want)
 	}
 }
 

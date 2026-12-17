@@ -243,8 +243,8 @@ func WithReporter(name string, f ReporterFactory) Option {
 // exactly what a Run caller receives.
 
 // Run executes the behaviour suite in-process against cfg and returns structured
-// Results. It mirrors the CLI's `run` composition (engine.BuildCorrelator →
-// BuildStore → Build → godog) minus process concerns (no os.Exit, no stdout, no
+// Results. It composes the engine through buildEngine, as Validate and StepReference do,
+// then runs godog. Process concerns stay with the caller (no os.Exit, no stdout, no
 // signal handling): the run narrates nothing (library mode) and honours ctx
 // cancellation via godog's DefaultContext.
 //
@@ -263,87 +263,12 @@ func Run(ctx context.Context, cfg Config, opts ...Option) (Results, error) {
 		return Results{}, fmt.Errorf("mentat: no feature paths; pass at least one via WithFeatures")
 	}
 
-	// Defensive copy of Targets before Resolve. cfg arrives BY VALUE, but Targets is
-	// a map, so its header still points at the CALLER's backing store; config.Resolve
-	// writes resolved targets back into it (`c.Targets[name] = t`). Without this copy a
-	// single Run would silently rewrite the caller's Config (zero MaxConcurrency/
-	// Budget/Completeness becoming resolved values) and two concurrent Runs sharing one
-	// Config would data-race on the map — both breaking the spec-007 T010/T011
-	// guarantee that Run is reentrant and concurrency-safe. DO NOT "simplify" this
-	// away: Run does not own its caller's Config.
-	//
-	// Shallow is sufficient, and deliberate. Resolve replaces whole Target VALUES, so a
-	// fresh map with copied values severs every write it makes. The other reference
-	// types reachable from Config are audited read-only in Resolve: Pricing is only
-	// range-read by validatePricing, and Target.Command / Target.HTTP.Headers are never
-	// written (Resolve assigns HTTP.URL/Method on its own local Target copy). Copying
-	// them too would be cargo cult.
-	if cfg.Targets != nil {
-		targets := make(map[string]config.Target, len(cfg.Targets))
-		for name, t := range cfg.Targets {
-			targets[name] = t
-		}
-		cfg.Targets = targets
-	}
-
-	// Resolve the Config before ANY composition call (BuildCorrelator/BuildStore/
-	// Build), so a cfg built as a Go struct literal gets the same defaults,
-	// normalisations and hard errors as the same configuration written as YAML and
-	// read through LoadConfig (FR-008..FR-010, contracts/config-resolve.md). Without
-	// this the library path silently skipped every Load-only rule — a bad completeness
-	// mode or pricing rate would reach the engine and the SUT would be driven under a
-	// config that should never have been accepted. Resolve is idempotent, so the CLI
-	// path (LoadConfig, then Run) may re-enter it safely.
-	if err := config.Resolve(&cfg); err != nil {
-		return Results{}, fmt.Errorf("mentat: resolving config: %w", err)
-	}
-
-	// Narration: the same logger is injected into every seam (correlator + engine +
-	// drivers) — no package-global logger, no slog.SetDefault. With no WithVerbosity
-	// the writer is nil and both flags false, so NewLogger returns a discard handler:
-	// library mode narrates nothing, byte-identical to the previous default. A nil
-	// writer with a level set narrates to io.Discard rather than panicking.
-	logWriter := ro.logWriter
-	if logWriter == nil {
-		logWriter = io.Discard
-	}
-	logger := engine.NewLogger(logWriter, ro.verbose, ro.debug)
-
-	cor, err := engine.BuildCorrelator(cfg, logger)
-	if err != nil {
-		return Results{}, fmt.Errorf("mentat: build correlator: %w", err)
-	}
-
-	// Funnel custom store factories into the store composition root. The factory is
-	// passed through untouched (Config/TraceStore are aliases to the internal types),
-	// so a duplicate store name surfaces as a loud collision error from BuildStore.
-	var storeOpts []engine.Option
-	for _, s := range ro.stores {
-		if s.factory == nil {
-			return Results{}, fmt.Errorf("mentat: WithStore %q: nil factory; register a non-nil StoreFactory", s.name)
-		}
-		storeOpts = append(storeOpts, engine.WithExtraStore(s.name, func(c config.Config) (core.TraceStore, error) {
-			return s.factory(c)
-		}))
-	}
-	st, err := engine.BuildStore(cfg, storeOpts...)
-	if err != nil {
-		return Results{}, fmt.Errorf("mentat: build store: %w", err)
-	}
-
-	// Build the engine composition options: the silent logger first, then the custom
-	// seams. Drivers/comparators are funneled as factories (like stores/judges), so the
-	// engine defers construction until AFTER its collision check — a name clashing with
-	// a built-in surfaces a loud collision error and never runs the factory, and a
-	// factory error surfaces at Build (build engine), wrapped and named there —
-	// never a silent nil seam.
-	buildOpts, err := engineOptions(logger, ro)
+	// buildEngine resolves cfg in place, so everything below reads the resolved values.
+	// The cancellation check that Validate and StepReference make is deliberately absent:
+	// a cancelled ctx still yields Results marked interrupted, not an error.
+	eng, err := buildEngine(&cfg, ro)
 	if err != nil {
 		return Results{}, err
-	}
-	eng, err := engine.Build(cfg, st, cor, buildOpts...)
-	if err != nil {
-		return Results{}, fmt.Errorf("mentat: build engine: %w", err)
 	}
 
 	// Library mode narrates nothing by default: an unset WithOutput leaves the godog
@@ -473,12 +398,8 @@ func Run(ctx context.Context, cfg Config, opts ...Option) (Results, error) {
 // returns, so there is nothing left to convert — and nothing left to lose in the
 // conversion, which is what made the old facade Results lossy against the report.
 
-// engineOptions assembles the engine composition options from the registered seams.
-//
-// It is shared by Run and Validate so that validation sees EXACTLY the engine a run
-// would build. A second assembly here would be the drift this feature exists to
-// prevent: validation that reports a suite clean against a different engine than the
-// one that will execute it is worse than no validation.
+// engineOptions assembles the engine composition options from the registered seams. Its
+// only caller is buildEngine, which every entry point shares.
 func engineOptions(logger *slog.Logger, ro runOptions) ([]engine.Option, error) {
 	buildOpts := []engine.Option{engine.WithLogger(logger)}
 	for _, d := range ro.drivers {
@@ -537,7 +458,11 @@ func engineOptions(logger *slog.Logger, ro runOptions) ([]engine.Option, error) 
 // phrase); it is never a partial list, because a reference silently missing a phrase is
 // worse than no reference at all.
 func StepReference(ctx context.Context, cfg Config, opts ...Option) ([]StepDoc, error) {
-	eng, err := buildEngineForInspection(ctx, &cfg, opts...)
+	var ro runOptions
+	for _, opt := range opts {
+		opt(&ro)
+	}
+	eng, err := buildEngineForInspection(ctx, &cfg, ro)
 	if err != nil {
 		return nil, err
 	}
@@ -582,7 +507,7 @@ func Validate(ctx context.Context, cfg Config, opts ...Option) ([]Finding, error
 		return nil, fmt.Errorf("mentat: Validate: no feature paths; pass at least one via WithFeatures")
 	}
 
-	eng, err := buildEngineForInspection(ctx, &cfg, opts...)
+	eng, err := buildEngineForInspection(ctx, &cfg, ro)
 	if err != nil {
 		return nil, err
 	}
@@ -625,34 +550,43 @@ func Validate(ctx context.Context, cfg Config, opts ...Option) ([]Finding, error
 	return steps.DedupeSortFindings(append(overlaps, chk.Paths(ro.featurePaths)...)), nil
 }
 
-// buildEngineForInspection assembles the same engine mentat.Run would, for the
-// entry points that INSPECT a suite rather than execute one (Validate, StepReference).
-//
-// It is shared so inspection can never answer about a different engine than the one a
-// run will use. A second assembly path here is exactly the drift this feature exists to
-// prevent: validation reporting a suite clean against an engine that is not the one
-// which will execute it is worse than no validation.
-//
-// cfg is taken by POINTER because config.Resolve writes back into it; the caller's copy
-// is defended by the Targets copy below, mirroring Run.
+// buildEngineForInspection builds an engine for the entry points that INSPECT a suite
+// rather than execute one (Validate, StepReference). It is buildEngine plus a refusal to
+// start when ctx is already cancelled.
 //
 // ctx is honoured at entry only, and that limit is stated rather than hidden: none of
-// the composition calls below (BuildCorrelator, BuildStore, engine.Build) accepts a
-// context, because none of them performs I/O — they wire seams. The one place a
-// cancellable caller can be served today is refusing to start.
-func buildEngineForInspection(ctx context.Context, cfg *Config, opts ...Option) (*engine.Engine, error) {
+// the composition calls (BuildCorrelator, BuildStore, engine.Build) accepts a context.
+// The one place a cancellable caller can be served today is refusing to start.
+func buildEngineForInspection(ctx context.Context, cfg *Config, ro runOptions) (*engine.Engine, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("mentat: %w", err)
 	}
-	var ro runOptions
-	for _, opt := range opts {
-		opt(&ro)
-	}
+	return buildEngine(cfg, ro)
+}
 
-	// Defensive copy of Targets before Resolve, for the same reason Run makes one: cfg
-	// arrives by value from the caller but Targets is a map, so Resolve would otherwise
-	// write resolved targets back into the CALLER's Config. Inspecting a suite must not
-	// mutate the configuration the caller then passes to Run.
+// buildEngine resolves cfg and composes the engine for Run, Validate and StepReference.
+// It is the library's only composition path, so inspection cannot answer about a
+// different engine than the one a run will use: validation reporting a suite clean
+// against some other engine would be worse than no validation.
+//
+// cfg is taken by POINTER because the caller reads the resolved values afterwards. It
+// must point at the entry point's own copy of the Config, never at its caller's.
+func buildEngine(cfg *Config, ro runOptions) (*engine.Engine, error) {
+	// Defensive copy of Targets before Resolve. Each entry point receives its Config BY
+	// VALUE, but Targets is a map, so its header still points at the CALLER's backing
+	// store; config.Resolve writes resolved targets back into it (`c.Targets[name] = t`).
+	// Without this copy a single Run would silently rewrite the caller's Config (zero
+	// MaxConcurrency/Budget/Completeness becoming resolved values) and two concurrent
+	// Runs sharing one Config would data-race on the map — both breaking the spec-007
+	// T010/T011 guarantee that Run is reentrant and concurrency-safe. DO NOT "simplify"
+	// this away: mentat does not own its caller's Config.
+	//
+	// Shallow is sufficient, and deliberate. Resolve replaces whole Target VALUES, so a
+	// fresh map with copied values severs every write it makes. The other reference
+	// types reachable from Config are audited read-only in Resolve: Pricing is only
+	// range-read by validatePricing, and Target.Command / Target.HTTP.Headers are never
+	// written (Resolve assigns HTTP.URL/Method on its own local Target copy). Copying
+	// them too would be cargo cult.
 	if cfg.Targets != nil {
 		targets := make(map[string]config.Target, len(cfg.Targets))
 		for name, t := range cfg.Targets {
@@ -660,10 +594,24 @@ func buildEngineForInspection(ctx context.Context, cfg *Config, opts ...Option) 
 		}
 		cfg.Targets = targets
 	}
+
+	// Resolve the Config before ANY composition call (BuildCorrelator/BuildStore/
+	// Build), so a cfg built as a Go struct literal gets the same defaults,
+	// normalisations and hard errors as the same configuration written as YAML and
+	// read through LoadConfig (FR-008..FR-010, contracts/config-resolve.md). Without
+	// this the library path silently skipped every Load-only rule — a bad completeness
+	// mode or pricing rate would reach the engine and the SUT would be driven under a
+	// config that should never have been accepted. Resolve is idempotent, so the CLI
+	// path (LoadConfig, then Run) may re-enter it safely.
 	if err := config.Resolve(cfg); err != nil {
 		return nil, fmt.Errorf("mentat: resolving config: %w", err)
 	}
 
+	// Narration: the same logger is injected into every seam (correlator + engine +
+	// drivers) — no package-global logger, no slog.SetDefault. With no WithVerbosity
+	// the writer is nil and both flags false, so NewLogger returns a discard handler:
+	// library mode narrates nothing, byte-identical to the previous default. A nil
+	// writer with a level set narrates to io.Discard rather than panicking.
 	logWriter := ro.logWriter
 	if logWriter == nil {
 		logWriter = io.Discard
@@ -674,19 +622,30 @@ func buildEngineForInspection(ctx context.Context, cfg *Config, opts ...Option) 
 	if err != nil {
 		return nil, fmt.Errorf("mentat: build correlator: %w", err)
 	}
+
+	// Funnel custom store factories into the store composition root. The factory is
+	// passed through untouched (Config/TraceStore are aliases to the internal types),
+	// so a duplicate store name surfaces as a loud collision error from BuildStore.
 	var storeOpts []engine.Option
-	for _, sp := range ro.stores {
-		if sp.factory == nil {
-			return nil, fmt.Errorf("mentat: WithStore %q: nil factory; register a non-nil StoreFactory", sp.name)
+	for _, s := range ro.stores {
+		if s.factory == nil {
+			return nil, fmt.Errorf("mentat: WithStore %q: nil factory; register a non-nil StoreFactory", s.name)
 		}
-		storeOpts = append(storeOpts, engine.WithExtraStore(sp.name, func(c config.Config) (core.TraceStore, error) {
-			return sp.factory(c)
+		storeOpts = append(storeOpts, engine.WithExtraStore(s.name, func(c config.Config) (core.TraceStore, error) {
+			return s.factory(c)
 		}))
 	}
 	st, err := engine.BuildStore(*cfg, storeOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("mentat: build store: %w", err)
 	}
+
+	// Build the engine composition options: the silent logger first, then the custom
+	// seams. Drivers/comparators are funneled as factories (like stores/judges), so the
+	// engine defers construction until AFTER its collision check — a name clashing with
+	// a built-in surfaces a loud collision error and never runs the factory, and a
+	// factory error surfaces at Build (build engine), wrapped and named there —
+	// never a silent nil seam.
 	buildOpts, err := engineOptions(logger, ro)
 	if err != nil {
 		return nil, err

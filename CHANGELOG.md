@@ -63,6 +63,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   step and contributed phrases. A scenario that relied on this will now fail: add the
   missing `When`, or move the assertion after it.
 
+- **`mentat validate` no longer certifies a config that `mentat run` refuses at startup.** It
+  now reports, as `config` findings, a target whose adapter has no driver, an unknown
+  `store`, an unknown `judge.backend`, and a malformed `poll.interval` or `poll.timeout`.
+  Each used to give `validate: no issues found`. The binary sees built-ins only: a config
+  naming an adapter, store or judge registered with `WithDriver`, `WithStore` or
+  `WithJudge` now gets a finding, and should be checked with `mentat.Validate`. The
+  directory of a `file` store is still not read, so a missing one is found only by `run`.
+
 ### Changed
 
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**
