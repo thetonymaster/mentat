@@ -1,0 +1,48 @@
+# config
+
+## Overview
+Defines the configuration model, decodes it from YAML, and applies defaults and validation rules. [`internal/engine`](../engine/EGM.md) parses the poll durations and checks that adapters exist. This package imports only [`internal/core`](../core/EGM.md) from this module. All declarations are in [`config.go`](config.go).
+
+## Interface
+- `Load(data []byte) (Config, error)`: strict YAML decode followed by `Resolve`
+- `Resolve(c *Config) error`: defaults, normalisation and validation, in place
+- `Config` and its parts: `Endpoint`, `PollSpec`, `Target`, `HTTP`, `Completeness`, `ExtractConfig`, `JudgeConfig`, `Pricing`, `ModelRate`, `RunBudget`
+- `(ExtractConfig).Policy()`: converts to `core.ExtractPolicy`
+- `DefaultRunTimeout`, `DefaultKillGrace`, `DefaultJudgeModel`
+
+### Defaults applied by `Resolve`
+
+| Setting | Default |
+| --- | --- |
+| `store` | `tempo` |
+| `expectations` | `expectations` |
+| `poll.searchLimit` (when zero or negative) | 100 |
+| `run_timeout` / `kill_grace` | 5m / 10s |
+| `max_concurrency` | shell 1, http 8, any other adapter 1 |
+| `completeness.mode` | `settle` |
+| `completeness.settle` | shell 2s, http 5s, any other adapter 0 |
+| `judge.backend` / `judge.model` / `judge.votes` | `claude` / `DefaultJudgeModel` / 1 |
+
+`poll.interval`, `poll.timeout` and `poll.stableFor` are neither defaulted nor validated here. `engine.BuildCorrelator` applies their defaults and rejects durations that do not parse. Negative values are accepted.
+
+## Invariants
+- **A `Config` must be resolved before the engine uses it.** `Load` does this. A struct literal needs an explicit `Resolve`.
+- **`Resolve` is idempotent** and keeps non-zero values that were set explicitly. Two exceptions: a negative `poll.searchLimit` becomes 100, and `http.url` and `http.method` are trimmed.
+- **Unknown YAML keys are errors** at every level of the first YAML document. Later documents in the same input are ignored. An empty document is valid and yields the defaults.
+- **Raw and resolved twins must agree.** The pairs are `RunTimeout` with `Budget`, `KillGrace` with `Budget.KillGrace`, and `SettleRaw` with `Settle`. Setting both to conflicting values is an error.
+- **Runs are bounded unless explicitly opted out**, with `run_timeout: unbounded` or `Budget.Unbounded` in code. A `run_timeout` or `kill_grace` string that is zero or negative is rejected. In code, a negative `Budget.Timeout`, `Budget.KillGrace` or `Settle` is rejected, and so is `Budget.Unbounded` together with a `Budget.Timeout`. A zero settle window is allowed, but in code it must be written as `SettleRaw: "0s"`, because a zero `Settle` takes the default.
+- **`kill_grace` has no per-target YAML key.** In code, a target's `Budget.KillGrace` overrides the suite value.
+- **`marker` and `pattern` extraction require the `shell` adapter.** A pattern must compile and have at least one capture group. `Policy()` carries a compiled pattern only after `Resolve`.
+- **`judge.votes` must be odd**, and more than one vote requires a temperature above 0.
+- **`judge.max_cost_usd` limits judge spending for a suite.** Zero means no limit. The root package's `Run` enforces it.
+- **Numbers are range-checked.** `max_concurrency` must not be negative. `judge.temperature`, `judge.max_cost_usd` and the `pricing` rates must be finite and not negative. A `pricing` model name must not be blank.
+- **Modes are closed sets.** `completeness.mode` is `settle` or `strict`; `extract.mode` is `whole`, `marker` or `pattern`. Any other non-empty value is an error.
+- **Adapter names are not validated here.** `engine.Build` checks them against the registered drivers.
+- `store: file` requires a non-blank `storePath`; the `http` adapter requires `http.url` and `http.method`.
+
+## Side Effects
+- `Resolve` writes to the caller's `Config`, including its `Targets` map. Passing a copy of the struct does not protect the map: clone `Targets` first if it is shared, as the root package's `Run` does.
+- No I/O. `Load` takes bytes; callers read the file.
+
+## Verification
+- Run: `go test ./internal/config/...`
