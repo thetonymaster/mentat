@@ -10,7 +10,7 @@ Command-line agent that replays one scenario, exports its spans over OTLP/HTTP a
 
 ## Invariants
 - Stdout carries only the final answer. The prompt and errors go to stderr.
-- The answer is printed after the tracer provider has shut down, so span exports have been attempted before the process exits. Exit code 0 does not prove that they were delivered.
+- The answer is printed after the tracer provider has shut down, so the export of every sampled span has been attempted before the process exits. Exit code 0 does not prove that they were delivered. The SDK honors `OTEL_TRACES_SAMPLER`; with `always_off`, nothing is exported.
 - `late-flush` and the `sentinel-*` scenarios are dispatched by name in `main`, not loaded from YAML. A new scenario of that kind needs its own case there.
 
 ## Side Effects
