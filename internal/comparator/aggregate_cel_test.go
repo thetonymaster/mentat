@@ -261,6 +261,18 @@ func TestAggregateBoundaryGuardHonored(t *testing.T) {
 			wantPass:   true,
 			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 0, Expected: 0, PerRun: []float64{0, 0, 0}},
 		},
+		{
+			name:       "indexed guard, selected read",
+			expr:       `rate(r, !r["failed"] && r.status == 200) >= 0.3`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "rate", Op: ">=", Computed: 1.0 / 3.0, Expected: 0.3, PerRun: []float64{1, 0, 0}},
+		},
+		{
+			name:       "indexed failureKind guard, indexed read",
+			expr:       `count(r, r["failureKind"] != "driver" && r["answer"] == "yes") == 1`,
+			wantPass:   true,
+			wantDetail: &core.AggregateDetail{Macro: "count", Op: "==", Computed: 1, Expected: 1, PerRun: []float64{1, 0, 0}},
+		},
 		{name: "runs.all guarded passes", expr: `runs.all(r, r.failed || r.status >= 200)`, wantPass: true},
 		{name: "runs.all guarded fails by verdict", expr: `runs.all(r, r.failed || r.status == 200)`},
 		{name: "runs.exists guarded fails by verdict", expr: `runs.exists(r, !r.failed && r.status == 404)`},
@@ -329,9 +341,9 @@ func TestAggregateBoundaryGuardIneffective(t *testing.T) {
 			wantNot: []string{"kept", "ok-200"},
 		},
 		{
-			name: "indexed read that static field detection cannot see",
+			name: "computed key that static field detection cannot see",
 			evs:  boundarySample(),
-			expr: `rate(r, r["status"] == 200) >= 0.5`,
+			expr: `rate(r, r["sta" + "tus"] == 200) >= 0.5`,
 			want: []string{"run 1 (bad-run) has no boundary output", `"status"`},
 		},
 		{
@@ -390,6 +402,9 @@ func TestAggregateBoundaryUnguardedStaysStatic(t *testing.T) {
 		`rate(r, has(r.bodyText)) >= 0.5`,
 		`runs.exists(r, r.status == 200)`, // run 0 already satisfies it
 		`runs.all(r, r.status == 500)`,    // run 0 already refutes it
+		`rate(r, r["status"] == 200) >= 0.5`,
+		`runs.exists(r, r["status"] == 200)`, // run 0 already satisfies it
+		`runs.all(r, r["exitCode"] == 1)`,    // run 0 already refutes it
 	} {
 		t.Run(expr, func(t *testing.T) {
 			t.Parallel()

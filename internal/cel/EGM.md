@@ -17,6 +17,7 @@ Cross-run:
 
 - `VarRuns` (`"runs"`), `NewAggregateEngine() (*AggregateEngine, error)`, `(*AggregateEngine).Compile(expr) (*AggregateProgram, error)`
 - `(*AggregateProgram).Fields() map[string]bool` returns the record field names the expression selects (a copy).
+- `(*AggregateProgram).References() map[string]bool` returns those names plus constant string keys used as an index, such as `r["status"]` (a copy). Computed keys are not included.
 - `(*AggregateProgram).Eval(vars) (bool, error)`
 - `(*AggregateProgram).Detail(vars) (Detail, bool, error)` returns computed versus expected values for a canonical comparison.
 - `IsMissingField(err, field) bool` reports whether an evaluation error came from reading a record field that is not bound.

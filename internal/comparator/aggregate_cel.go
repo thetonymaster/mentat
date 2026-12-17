@@ -79,11 +79,11 @@ func (c *aggregateCEL) Aggregate(_ context.Context, evs []core.Evidence, e core.
 	if err != nil {
 		return core.Verdict{}, err
 	}
-	fields := prg.Fields()
-	boundaryRef := slices.ContainsFunc(boundaryFields, func(f string) bool { return fields[f] })
+	fields, refs := prg.Fields(), prg.References()
+	boundaryRef := slices.ContainsFunc(boundaryFields, func(f string) bool { return refs[f] })
 	// An expression that consults failed/failureKind may be guarding its boundary reads;
 	// whether the guard protects them is only decidable by evaluating it.
-	guarded := fields["failed"] || fields["failureKind"]
+	guarded := refs["failed"] || refs["failureKind"]
 	records := make([]any, 0, len(evs))
 	for i, ev := range evs {
 		// R4.3 (A6): an unguarded expression referencing a boundary field over a

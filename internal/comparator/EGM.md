@@ -47,7 +47,7 @@ Shared derivations:
 - `cel` computes only the variables an expression references.
 - `aggregate-cel` binds `runId`, `failed` and `failureKind` for every run. It binds `status`, `exitCode`, `bodyText` and `answer` for every run except driver-failed ones.
 - `aggregate-cel` binds `tokens`, `cost`, `errors`, `latencyMs`, `tools` and `services` only when the expression selects them as `r.<field>`, and only for runs that did not fail and have a trace. Guard them with `!r.failed`; reading an unbound field is an error.
-- An aggregate expression that reads an output field of a driver-failed run is an error that names the failed run, never a zero value. If the expression references neither `failed` nor `failureKind`, it is refused before evaluation. Otherwise CEL evaluates it, so a guard such as `!r.failed && r.status == 200` works.
+- An aggregate expression that reads an output field of a driver-failed run is an error that names the failed run, never a zero value. If the expression references neither `failed` nor `failureKind`, it is refused before evaluation. Both checks see `r.<field>` and `r["<field>"]`, but not a computed key. Otherwise CEL evaluates it, so a guard such as `!r.failed && r.status == 200` works.
 - Regex and schema matchers compile once per `Compare` call, before any span is checked. Nothing is cached between calls. Matching on the compiled instance is safe in parallel.
 - `semantic` needs a strict majority. A blank expected meaning, any judge error or a tie is an error, votes below 1 count as 1, and at most 8 judge calls run at once. Through a `SpanSource`, the verdict does not carry the judge usage.
 
