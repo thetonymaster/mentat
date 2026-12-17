@@ -48,7 +48,7 @@ type JudgeUsage struct {
 ## Implementer obligations
 
 These are contract requirements, not style preferences. The seam guides are
-reviewed against the [constitution](../../.specify/memory/constitution.md).
+reviewed against the [constitution](../constitution.md).
 
 1. **Classify API errors — never guess a verdict (Constitution IV).** A transport,
    auth, rate-limit, or malformed-response failure is a wrapped, descriptive

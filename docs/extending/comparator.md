@@ -35,7 +35,7 @@ type Verdict struct {
 ## Implementer obligations
 
 These are contract requirements, not style preferences. The seam guides are
-reviewed against the [constitution](../../.specify/memory/constitution.md).
+reviewed against the [constitution](../constitution.md).
 
 1. **Evidence-only (Constitution I — the portability boundary).** A comparator
    consumes `mentat.Evidence` **only** — the `Trace` forest plus the driver

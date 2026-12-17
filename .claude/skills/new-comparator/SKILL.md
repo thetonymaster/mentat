@@ -47,7 +47,7 @@ skill deliberately does not duplicate their signatures.
 | `internal/comparator/sequence.go` | The cleanest reference comparator — copy its *shape*: expectation struct → type-assert → nil-Trace guard → Evidence read → `Verdict`. |
 | `internal/comparator/sequence_test.go` | The table-driven test shape and the fixture builders (`toolTrace`, `svcTrace`). Your test's error rows should mirror these. |
 | `internal/engine/build.go` | The ONE composition root where comparators are registered. Your new comparator is wired here and nowhere else. |
-| `internal/steps/steps.go` | How a `.feature` reaches a comparator: `w.check("<name>", comparator.FooExpectation{…})`. A new Expectation type needs a new step here (see below). |
+| `internal/steps/metadata.go`, `internal/steps/steps.go` | How a `.feature` reaches a comparator: a `stepDefs` row binds the pattern to a handler, which calls `w.check` or `w.checkSensitive` (see below). |
 | `internal/genai/keys.go` | The `gen_ai.*` span op/attr string constants (`genai.OpExecuteTool`, `genai.ToolName`, …) — use these, don't hardcode attribute strings. |
 | `internal/trace/trace.go` | How you read a trace: `trace.Trace.ByOp(op)` selects spans by `gen_ai.operation.name`; `Span.Attr(k)` / `AttrInt` / `AttrFloat` read attributes. |
 
@@ -71,7 +71,7 @@ time, confirming red before green:
 4. **Add the next row, repeat.** Grow the table one behaviour at a time.
 5. **Refactor** once green (extract helpers like `sequence.go`'s `toolSequence`).
 6. **Register** at the composition root: add one line to `internal/engine/build.go`
-   (`registry.RegisterComparator("foo", comparator.NewFoo(...))` — or
+   (`reg.RegisterComparator("foo", comparator.NewFoo(...))` — or
    `RegisterAggregateComparator` for the aggregate sibling).
 7. **Verify coverage** stays ≥80% for the package with the `/coverage` skill.
 
@@ -101,19 +101,28 @@ row uses `t.Setenv`/`t.Chdir`. **Omit the loopvar capture (`tt := tt`)** — the
 existing comparator tests still carry it, but it's unnecessary since Go 1.22 and
 CLAUDE.md forbids it (this module is on 1.25); copy the table's structure, not that line.
 
-## Wire it into BDD — a new Expectation type always needs a step
+## Wire it into BDD — a built-in comparator gets its own step
 
-Registration (above) makes the comparator reachable by the *engine API*, but a
-`.feature` can only invoke it through a step in `internal/steps/steps.go`. Every
-`Then` reaches a comparator via `w.check("<name>", comparator.FooExpectation{…})`
-(see the `sequence`/`result` steps). A brand-new `FooExpectation` has no phrase
-constructing it, so **without a new step your comparator is dead code from the
-scenario layer** — registered, unit-tested, and unreachable from any `.feature`.
+Registration (above) makes the comparator reachable by the *engine API*; a `.feature`
+reaches it through a step. For a built-in comparator, add both halves:
 
-Add the step: parse the Gherkin row/args into a `FooExpectation` and call
-`w.check("foo", exp)`. Keep it thin — it translates words to an `Expectation`; all
-judgement lives in `Compare`. (Skip this only if you are deliberately reusing an
-existing phrase that already builds your expectation — rare for a new comparator.)
+- a row in `stepDefs` (`internal/steps/metadata.go`): group, pattern, summary, example,
+  handler. This table is the only source of step registration, and `docs/steps.md` is
+  generated from it.
+- the handler in `internal/steps/steps.go`: parse the Gherkin row/args into a
+  `FooExpectation` and hand it to the engine. Keep it thin — it translates words to an
+  `Expectation`; all judgement lives in `Compare`. Skip both if an existing phrase already
+  builds your expectation.
+
+Choose the call by whether a late span could falsify a pass: `w.check` for presence,
+ordering, value matches and lower bounds; `w.checkSensitive` for absence, exact counts,
+budgets and error counts, so the verdict carries the ingestion-window qualifier.
+
+A comparator that implements `core.ExpectationParser` is also reachable through the generic
+`the "<name>" comparator is satisfied by:` step, and one that implements
+`core.PhraseContributor` declares its own sentences. Those seams serve comparators
+registered from outside this repo (`docs/extending/comparator.md`,
+`docs/extending/phrases.md`).
 
 **Naming gotcha:** `.golangci.yml` enables the `predeclared` linter, which fails on
 identifiers that shadow Go 1.21+ builtins — including `max` and `min`, the obvious
@@ -143,8 +152,10 @@ track the meta-test as an explicit follow-up rather than claiming done.
   descriptive `error`.
 - Table-driven test with all mandatory rows; package coverage ≥80%.
 - Registered on exactly one line in `internal/engine/build.go`.
-- Wired into `internal/steps/steps.go` so a `.feature` can actually invoke it — a
+- Wired as a `stepDefs` row plus handler in `internal/steps` so a `.feature` can actually invoke it — a
   new Expectation type ⇒ a new step, or the comparator is unreachable from BDD.
+- After adding a `stepDefs` row, run `go generate ./...` and commit `docs/steps.md`;
+  `cmd/mentat` tests fail while it is stale.
 - L3 meta-test proves the assertion trips (if a new assertion was introduced), or
   is tracked as a follow-up when the e2e harness isn't available.
 - Conventional Commit (`feat(comparator): …`), files staged individually, no AI

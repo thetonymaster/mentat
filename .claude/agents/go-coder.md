@@ -36,7 +36,7 @@ Enforced, not aspirational, for every line you write:
 Mocks use **uber gomock** (`go.uber.org/mock`). When an interface in `internal/core`
 changes, regenerate:
 ```bash
-go install go.uber.org/mock/mockgen@latest   # if missing
+go install go.uber.org/mock/mockgen@v0.6.0   # if missing
 go generate ./...                              # runs the //go:generate mockgen directives
 ```
 Add a `//go:generate mockgen -source=<iface file> -destination=<pkg>/mocks/mock_<pkg>.go -package=mocks`
