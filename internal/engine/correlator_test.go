@@ -154,7 +154,7 @@ func TestBuildCorrelator(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cor, err := BuildCorrelator(tt.cfg, logger)
+			cor, err := BuildCorrelator(mustResolve(t, tt.cfg), logger)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got nil (cor=%v)", cor)

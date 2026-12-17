@@ -254,12 +254,12 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 	cor := mocks.NewMockCorrelator(ctrl)
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("r").AnyTimes()
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(happyTrace(), nil).AnyTimes()
-	eng, err := engine.Build(config.Config{
+	eng, err := engine.Build(mustResolve(t, config.Config{
 		OTLPEndpoint: "x",
 		Targets: map[string]config.Target{"web": {
 			Adapter: "http", HTTP: config.HTTP{URL: srv.URL, Method: "POST"}, MaxConcurrency: 1,
 		}},
-	}, mocks.NewMockTraceStore(ctrl), cor)
+	}), mocks.NewMockTraceStore(ctrl), cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

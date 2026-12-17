@@ -97,7 +97,7 @@ func TestBuildAppliesExtraSeams(t *testing.T) {
 			// No targets ⇒ the adapter-validation loop is skipped, isolating the
 			// extra-registration/collision behaviour under test.
 			cfg := config.Config{OTLPEndpoint: "x"}
-			eng, err := Build(cfg, nil, nil, tt.opts...)
+			eng, err := Build(mustResolve(t, cfg), nil, nil, tt.opts...)
 			if len(tt.wantErrSub) == 0 {
 				if err != nil {
 					t.Fatalf("Build with extra seam: %v", err)
@@ -151,7 +151,7 @@ func TestBuildRejectsNilJudgeFromFactory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Build(cfg, nil, nil, WithExtraJudge("xjudge", tt.factory))
+			_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraJudge("xjudge", tt.factory))
 			if err == nil {
 				t.Fatalf("Build must reject a judge factory returning %s, got nil error", tt.name)
 			}
@@ -180,7 +180,7 @@ func TestBuildRejectsFailingOrNilDriverFactory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Build(cfg, nil, nil, WithExtraDriver("xd", tt.factory))
+			_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraDriver("xd", tt.factory))
 			if err == nil {
 				t.Fatalf("Build must reject %s, got nil error", tt.name)
 			}
@@ -208,7 +208,7 @@ func TestBuildRejectsFailingOrNilComparatorFactory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Build(cfg, nil, nil, WithExtraComparator("xc", tt.factory))
+			_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraComparator("xc", tt.factory))
 			if err == nil {
 				t.Fatalf("Build must reject %s, got nil error", tt.name)
 			}
@@ -237,7 +237,7 @@ func TestBuildValidatesCollisionBeforeInvokingFactory(t *testing.T) {
 			called++
 			return extraStubDriver{}, nil
 		}
-		_, err := Build(cfg, nil, nil, WithExtraDriver("shell", f)) // "shell" is a built-in
+		_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraDriver("shell", f)) // "shell" is a built-in
 		if err == nil || !strings.Contains(err.Error(), "WithDriver") {
 			t.Fatalf("want a WithDriver collision error, got %v", err)
 		}
@@ -252,7 +252,7 @@ func TestBuildValidatesCollisionBeforeInvokingFactory(t *testing.T) {
 			called++
 			return extraStubComparator{}, nil
 		}
-		_, err := Build(cfg, nil, nil, WithExtraComparator("result", f)) // "result" is a built-in
+		_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraComparator("result", f)) // "result" is a built-in
 		if err == nil || !strings.Contains(err.Error(), "WithComparator") {
 			t.Fatalf("want a WithComparator collision error, got %v", err)
 		}
@@ -269,9 +269,9 @@ func TestBuildValidatesCollisionBeforeInvokingFactory(t *testing.T) {
 func TestEngineAdapter(t *testing.T) {
 	cfg := config.Config{OTLPEndpoint: "x", Targets: map[string]config.Target{
 		"agent": {Adapter: "shell"},
-		"api":   {Adapter: "http"},
+		"api":   {Adapter: "http", HTTP: config.HTTP{URL: "http://localhost:8080", Method: "POST"}},
 	}}
-	eng, err := Build(cfg, nil, nil)
+	eng, err := Build(mustResolve(t, cfg), nil, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestBuildLoadsShapePatterns(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	cfg := config.Config{OTLPEndpoint: "x", Expectations: dir}
-	eng, err := Build(cfg, nil, nil) // Build does not call st/cor; nil is safe
+	eng, err := Build(mustResolve(t, cfg), nil, nil) // Build does not call st/cor; nil is safe
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -316,8 +316,8 @@ func TestBuildLoadsShapePatterns(t *testing.T) {
 }
 
 func TestBuildNoExpectationsDir(t *testing.T) {
-	cfg := config.Config{OTLPEndpoint: "x"} // Expectations == "" → zero patterns, no error
-	eng, err := Build(cfg, nil, nil)
+	cfg := config.Config{OTLPEndpoint: "x"} // defaults to ./expectations, which this package does not have
+	eng, err := Build(mustResolve(t, cfg), nil, nil)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestBuildRejectsMalformedPattern(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	cfg := config.Config{OTLPEndpoint: "x", Expectations: dir}
-	_, err := Build(cfg, nil, nil)
+	_, err := Build(mustResolve(t, cfg), nil, nil)
 	if err == nil {
 		t.Fatalf("Build() = nil error, want error for malformed pattern")
 	}
@@ -354,6 +354,7 @@ func TestBuildWiresSemanticJudge(t *testing.T) {
 		name            string
 		backend         string
 		votes           int
+		temperature     float64
 		wantErr         bool
 		wantErrContains []string
 	}{
@@ -372,23 +373,10 @@ func TestBuildWiresSemanticJudge(t *testing.T) {
 			backend: "claude",
 		},
 		{
-			name:    "odd votes wires semantic matcher",
-			backend: "claude",
-			votes:   3,
-		},
-		{
-			name:            "even votes is a hard error naming judge.votes and the value",
-			backend:         "claude",
-			votes:           4,
-			wantErr:         true,
-			wantErrContains: []string{"judge.votes", "4"},
-		},
-		{
-			name:            "negative votes is a hard error naming judge.votes and the value",
-			backend:         "claude",
-			votes:           -1,
-			wantErr:         true,
-			wantErrContains: []string{"judge.votes", "-1"},
+			name:        "odd votes wires semantic matcher",
+			backend:     "claude",
+			votes:       3,
+			temperature: 0.7, // config.Resolve requires one when votes > 1
 		},
 	}
 	for _, tt := range tests {
@@ -396,7 +384,8 @@ func TestBuildWiresSemanticJudge(t *testing.T) {
 			cfg := config.Config{OTLPEndpoint: "x"}
 			cfg.Judge.Backend = tt.backend
 			cfg.Judge.Votes = tt.votes
-			eng, err := Build(cfg, nil, nil) // Build does not call st/cor; nil is safe
+			cfg.Judge.Temperature = tt.temperature
+			eng, err := Build(mustResolve(t, cfg), nil, nil) // Build does not call st/cor; nil is safe
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Build() err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -443,7 +432,7 @@ func TestBuildRejectsUnregisteredAdapter(t *testing.T) {
 			name: "built-in shell and http adapters build cleanly",
 			targets: map[string]config.Target{
 				"agent": {Adapter: "shell"},
-				"api":   {Adapter: "http"},
+				"api":   {Adapter: "http", HTTP: config.HTTP{URL: "http://localhost:8080", Method: "POST"}},
 			},
 			wantErr: false,
 		},
@@ -451,7 +440,7 @@ func TestBuildRejectsUnregisteredAdapter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Config{OTLPEndpoint: "x", Targets: tt.targets}
-			_, err := Build(cfg, nil, nil) // Build does not call st/cor; nil is safe
+			_, err := Build(mustResolve(t, cfg), nil, nil) // Build does not call st/cor; nil is safe
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Build() err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -481,7 +470,7 @@ func TestBuildRejectsUnregisteredAdapterDeterministicOrder(t *testing.T) {
 	}}
 	// Run several times: a nondeterministic loop would eventually surface "zzz".
 	for i := 0; i < 20; i++ {
-		_, err := Build(cfg, nil, nil)
+		_, err := Build(mustResolve(t, cfg), nil, nil)
 		if err == nil {
 			t.Fatal("Build() err = nil, want phantom-adapter error")
 		}
@@ -550,7 +539,7 @@ func TestBuildRejectsNilReporterFromFactory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Build(cfg, nil, nil, WithExtraReporter("xrep", tt.factory))
+			_, err := Build(mustResolve(t, cfg), nil, nil, WithExtraReporter("xrep", tt.factory))
 			if err == nil {
 				t.Fatalf("Build must reject a reporter factory returning %s, got nil error", tt.name)
 			}

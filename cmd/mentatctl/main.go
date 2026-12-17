@@ -302,22 +302,26 @@ func dispatch(domain, sub string, rest []string) error {
 	}
 }
 
-func deps(cfgPath string, logger *slog.Logger) (config.Config, core.TraceStore, core.Correlator, error) {
+func deps(cfgPath string, logger *slog.Logger) (config.Resolved, core.TraceStore, core.Correlator, error) {
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
-		return config.Config{}, nil, nil, fmt.Errorf("mentatctl: read config %q: %w", cfgPath, err)
+		return config.Resolved{}, nil, nil, fmt.Errorf("mentatctl: read config %q: %w", cfgPath, err)
 	}
 	cfg, err := config.Load(data)
 	if err != nil {
-		return config.Config{}, nil, nil, fmt.Errorf("mentatctl: parse config %q: %w", cfgPath, err)
+		return config.Resolved{}, nil, nil, fmt.Errorf("mentatctl: parse config %q: %w", cfgPath, err)
 	}
-	st, err := engine.BuildStore(cfg)
+	resolved, err := config.Resolve(cfg)
 	if err != nil {
-		return config.Config{}, nil, nil, fmt.Errorf("mentatctl: build store: %w", err)
+		return config.Resolved{}, nil, nil, fmt.Errorf("mentatctl: resolve config %q: %w", cfgPath, err)
 	}
-	cor, err := engine.BuildCorrelator(cfg, logger)
+	st, err := engine.BuildStore(resolved)
 	if err != nil {
-		return config.Config{}, nil, nil, fmt.Errorf("mentatctl: build correlator: %w", err)
+		return config.Resolved{}, nil, nil, fmt.Errorf("mentatctl: build store: %w", err)
 	}
-	return cfg, st, cor, nil
+	cor, err := engine.BuildCorrelator(resolved, logger)
+	if err != nil {
+		return config.Resolved{}, nil, nil, fmt.Errorf("mentatctl: build correlator: %w", err)
+	}
+	return resolved, st, cor, nil
 }

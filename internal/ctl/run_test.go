@@ -43,10 +43,10 @@ func buildTestEngine(t *testing.T, runID string, tr *trace.Trace) *engine.Engine
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Targets: map[string]config.Target{
-			"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+			"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -164,10 +164,10 @@ func TestRun(t *testing.T) {
 		cfg := config.Config{
 			OTLPEndpoint: "x",
 			Targets: map[string]config.Target{
-				"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+				"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 			},
 		}
-		eng, err := engine.Build(cfg, st, cor)
+		eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 		if err != nil {
 			t.Fatalf("engine.Build: %v", err)
 		}

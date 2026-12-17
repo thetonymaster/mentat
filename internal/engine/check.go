@@ -29,7 +29,12 @@ type ConfigDefect struct {
 // Two things composition also does are left out. Expectation files are read by
 // expectations.Load, which the caller runs itself. The file store's directory is not
 // read, so a missing directory or a broken fixture is found only when a store is built.
-func CheckConfig(cfg config.Config) []ConfigDefect {
+func CheckConfig(resolved config.Resolved) []ConfigDefect {
+	cfg, err := resolved.Config()
+	if err != nil {
+		return []ConfigDefect{{Err: fmt.Errorf("engine: %w", err)}}
+	}
+
 	reg := registry.New()
 	registerBuiltinDrivers(reg, slog.New(slog.DiscardHandler))
 	registerBuiltinStores(reg)
@@ -46,7 +51,7 @@ func CheckConfig(cfg config.Config) []ConfigDefect {
 			Option: "WithStore",
 		})
 	}
-	if _, _, err := lookupJudge(reg, cfg.Judge.Backend); err != nil {
+	if _, err := lookupJudge(reg, cfg.Judge.Backend); err != nil {
 		defects = append(defects, ConfigDefect{
 			Err:    fmt.Errorf("%w (registered: %s)", err, strings.Join(reg.Judges(), ", ")),
 			Option: "WithJudge",

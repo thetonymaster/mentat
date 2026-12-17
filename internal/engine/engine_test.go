@@ -42,7 +42,7 @@ func TestDriveProducesEvidenceFromStore(t *testing.T) {
 		OTLPEndpoint: "http://localhost:4318",
 		Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 		Targets: map[string]config.Target{
-			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -54,7 +54,7 @@ func TestDriveProducesEvidenceFromStore(t *testing.T) {
 
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestDriveAppliesExtractPolicy(t *testing.T) {
 			Poll:    config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 			Targets: map[string]config.Target{"agent": target},
 		}
-		eng, err := Build(cfg, st, cor)
+		eng, err := Build(mustResolve(t, cfg), st, cor)
 		if err != nil {
 			t.Fatalf("Build: %v", err)
 		}
@@ -96,6 +96,7 @@ func TestDriveAppliesExtractPolicy(t *testing.T) {
 			Adapter:        "shell",
 			Command:        []string{"sh", "-c", `printf 'ANSWER: one\nANSWER: two\n'`},
 			MaxConcurrency: 1,
+			Completeness:   noSettle,
 			Extract:        config.ExtractConfig{Mode: "marker", Marker: "ANSWER:"},
 		})
 		ev, err := eng.Drive(context.Background(), "agent", nil)
@@ -112,6 +113,7 @@ func TestDriveAppliesExtractPolicy(t *testing.T) {
 			Adapter:        "shell",
 			Command:        []string{"sh", "-c", `printf 'no marker here\n'`},
 			MaxConcurrency: 1,
+			Completeness:   noSettle,
 			Extract:        config.ExtractConfig{Mode: "marker", Marker: "<<RESULT>>"},
 		})
 		_, err := eng.Drive(context.Background(), "agent", nil)
@@ -148,7 +150,7 @@ func TestDriveUnknownTarget(t *testing.T) {
 			st := mocks.NewMockTraceStore(ctrl)
 			cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -226,7 +228,7 @@ func TestComparatorLookup(t *testing.T) {
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -267,7 +269,7 @@ func TestDriveResolveError(t *testing.T) {
 			cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-1")
 			cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("store down"))
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -310,7 +312,7 @@ func TestDriveSemaphoreRespectsContextCancellation(t *testing.T) {
 			cor := mocks.NewMockCorrelator(ctrl)
 			cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-cancel").AnyTimes()
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -389,7 +391,7 @@ func TestDrivePinned(t *testing.T) {
 			cor.EXPECT().ResolveComplete(gomock.Any(), gomock.Any(), tt.runID).Return(tt.resolveRet, tt.resolveErr)
 			cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -439,14 +441,14 @@ func TestDriveRunError(t *testing.T) {
 				OTLPEndpoint: "http://localhost:4318",
 				Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 				Targets: map[string]config.Target{
-					"sut": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1},
+					"sut": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1, Completeness: noSettle},
 				},
 			}
 			ctrl := gomock.NewController(t)
 			st := mocks.NewMockTraceStore(ctrl)
 			cor := correlate.New(func() string { return "run-x" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -500,7 +502,7 @@ func TestDriveOnceFailureEvidence(t *testing.T) {
 				OTLPEndpoint: "http://localhost:4318",
 				Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 				Targets: map[string]config.Target{
-					"sut": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1},
+					"sut": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1, Completeness: noSettle},
 				},
 			}
 			ctrl := gomock.NewController(t)
@@ -514,7 +516,7 @@ func TestDriveOnceFailureEvidence(t *testing.T) {
 			} else {
 				cor = correlate.New(func() string { return "run-x" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 			}
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -553,7 +555,7 @@ func TestAggregateComparatorLookup(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -570,7 +572,7 @@ func TestDriveNCollectsSamples(t *testing.T) {
 		OTLPEndpoint: "http://localhost:4318",
 		Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 		Targets: map[string]config.Target{
-			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -587,7 +589,7 @@ func TestDriveNCollectsSamples(t *testing.T) {
 		n++
 		return fmt.Sprintf("run-%d", n)
 	}, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -624,15 +626,15 @@ func TestDriveNResolveFailureBecomesSample(t *testing.T) {
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-x").Times(2)
 	// first resolve OK, second fails -> failed sample, not an aborted batch.
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}}
-	// The shell target (built directly, no config.Load) derives Contract{Kind:"spawned"}
-	// with a zero Mode/Settle — the exact-match pins that the engine passes the derived
-	// contract, not a bare RunID (feature 008 T008).
-	wantReq := core.ResolveRequest{RunID: "run-x", Contract: core.CompletenessContract{Kind: "spawned"}}
+	// The exact match pins that the engine passes the contract it derives from the target,
+	// not a bare RunID (feature 008 T008). Mode and Settle are config.Resolve's defaults
+	// for a shell target.
+	wantReq := core.ResolveRequest{RunID: "run-x", Contract: core.CompletenessContract{Kind: "spawned", Mode: "settle", Settle: 2 * time.Second}}
 	gomock.InOrder(
 		cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), wantReq).Return(tr, nil),
 		cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), wantReq).Return(nil, errors.New("store down")),
 	)
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -660,7 +662,7 @@ func TestDriveNPinnedRejectsMulti(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -695,7 +697,7 @@ func TestDriveNPinnedSingleRunResolvesStoredRunWithoutDriving(t *testing.T) {
 	// The live stability-gated mode is forbidden for a pinned run (FR-004).
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -725,7 +727,7 @@ func TestDriveNInvalidN(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -739,7 +741,7 @@ func TestDriveNParallel(t *testing.T) {
 		OTLPEndpoint: "http://localhost:4318",
 		Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 		Targets: map[string]config.Target{
-			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 4},
+			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 4, Completeness: noSettle},
 		},
 	}
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -756,7 +758,7 @@ func TestDriveNParallel(t *testing.T) {
 		counter++
 		return fmt.Sprintf("run-%d", counter)
 	}, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -780,7 +782,7 @@ func TestDriveNSerialCancelledContext(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -804,7 +806,7 @@ func TestDriveNParallelStructuralError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -824,7 +826,7 @@ func TestDriveNSerialStructuralError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -835,7 +837,7 @@ func TestDriveNSerialStructuralError(t *testing.T) {
 
 func TestEngine_Pricing(t *testing.T) {
 	cfg := config.Config{Pricing: config.Pricing{"m": {InputPerMTok: 1, OutputPerMTok: 2}}}
-	eng, err := Build(cfg, nil, nil)
+	eng, err := Build(mustResolve(t, cfg), nil, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -864,6 +866,7 @@ func TestDriveHTTPTarget(t *testing.T) {
 			"checkout": {
 				Adapter:        "http",
 				MaxConcurrency: 8,
+				Completeness:   noSettle,
 				HTTP:           config.HTTP{URL: srv.URL, Method: http.MethodPost},
 			},
 		},
@@ -877,7 +880,7 @@ func TestDriveHTTPTarget(t *testing.T) {
 
 	cor := correlate.New(func() string { return "run-http" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -902,9 +905,7 @@ func TestDriveHTTPTarget(t *testing.T) {
 // TestDriveOnceRunBudget pins feature 003 (US1): the engine derives a per-run
 // context.WithTimeout from the scenario context and the target's resolved budget,
 // attributes a timeout to the phase in flight (drive/resolve), and skips the
-// timeout entirely for an unbounded budget. A non-positive Timeout means "no
-// per-run bound" (a zero-value budget from a hand-built config), never an
-// instant-expiring 0-duration deadline.
+// timeout entirely for an unbounded budget.
 func TestDriveOnceRunBudget(t *testing.T) {
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
 	tests := []struct {
@@ -990,7 +991,7 @@ func TestDriveOnceRunBudget(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			st := mocks.NewMockTraceStore(ctrl)
 			cor := tt.setupCor(ctrl)
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -1048,7 +1049,7 @@ func TestDriveNParallelStructuralErrorCancelsSiblings(t *testing.T) {
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("").AnyTimes() // empty runID → structural
-	eng, err := Build(cfg, st, cor, WithExtraDriver("counterr", stubDriverFactory(drv)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("counterr", stubDriverFactory(drv)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1109,7 +1110,7 @@ func TestDriveNParallelCancelledMidBatch(t *testing.T) {
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-1").AnyTimes()
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(tr, nil).AnyTimes()
 
-	eng, err := Build(cfg, st, cor, WithExtraDriver("cancelfirst", stubDriverFactory(drv)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("cancelfirst", stubDriverFactory(drv)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1172,7 +1173,7 @@ func TestDriveNParallelResolveOverlapsOutsideSlot(t *testing.T) {
 			}
 		}).Times(n)
 
-	eng, err := Build(cfg, st, cor, WithExtraDriver("instant-overlap", stubDriverFactory(instantDriver{})))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("instant-overlap", stubDriverFactory(instantDriver{})))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1237,7 +1238,7 @@ func TestDriveNParallelLimitOneKeepsDrivesSerialized(t *testing.T) {
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-ser").AnyTimes()
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(tr, nil).Times(n)
 
-	eng, err := Build(cfg, st, cor, WithExtraDriver("recording-serial", stubDriverFactory(drv)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("recording-serial", stubDriverFactory(drv)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1308,7 +1309,7 @@ func TestDriveNParallelResolveConcurrencyCappedAtEight(t *testing.T) {
 			}
 		}).Times(n)
 
-	eng, err := Build(cfg, st, cor, WithExtraDriver("instant-bound", stubDriverFactory(instantDriver{})))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("instant-bound", stubDriverFactory(instantDriver{})))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1361,7 +1362,7 @@ func TestDriveResolveSlotWaitCancelledReturnsWrappedError(t *testing.T) {
 			return tr, nil
 		}).Times(maxConcurrentResolves)
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1431,7 +1432,7 @@ func TestDriveOnceNarratesDriveStartAtInfo(t *testing.T) {
 		OTLPEndpoint: "http://localhost:4318",
 		Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 		Targets: map[string]config.Target{
-			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -1443,7 +1444,7 @@ func TestDriveOnceNarratesDriveStartAtInfo(t *testing.T) {
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
 	var buf bytes.Buffer
-	eng, err := Build(cfg, st, cor, WithLogger(debugBufLogger(&buf)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithLogger(debugBufLogger(&buf)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1493,7 +1494,7 @@ func TestDriveStartNarratesCommand(t *testing.T) {
 				OTLPEndpoint: "http://localhost:4318",
 				Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 				Targets: map[string]config.Target{
-					"echo": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1},
+					"echo": {Adapter: "shell", Command: tt.command, MaxConcurrency: 1, Completeness: noSettle},
 				},
 			}
 			tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -1505,7 +1506,7 @@ func TestDriveStartNarratesCommand(t *testing.T) {
 			cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
 			var buf bytes.Buffer
-			eng, err := Build(cfg, st, cor, WithLogger(debugBufLogger(&buf)))
+			eng, err := Build(mustResolve(t, cfg), st, cor, WithLogger(debugBufLogger(&buf)))
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -1535,7 +1536,7 @@ func TestDriveSilentByDefaultEmitsZeroBytes(t *testing.T) {
 		OTLPEndpoint: "http://localhost:4318",
 		Poll:         config.PollSpec{Interval: "1ms", StableFor: 1, Timeout: "1s"},
 		Targets: map[string]config.Target{
-			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1},
+			"echo": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
@@ -1546,7 +1547,7 @@ func TestDriveSilentByDefaultEmitsZeroBytes(t *testing.T) {
 	stubStoredTrace(st, tr)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor) // no WithLogger: silent discard default
+	eng, err := Build(mustResolve(t, cfg), st, cor) // no WithLogger: silent discard default
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1590,7 +1591,7 @@ func TestDriveDrivesBeforeResolve(t *testing.T) {
 		cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(tr, nil),
 	)
 
-	eng, err := Build(cfg, st, cor, WithExtraDriver("orderpin", stubDriverFactory(drv)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("orderpin", stubDriverFactory(drv)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1681,7 +1682,7 @@ func TestDriveDerivesCompletenessContract(t *testing.T) {
 					return tr, nil
 				})
 
-			eng, err := Build(cfg, st, cor)
+			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -1751,7 +1752,7 @@ func TestDriveOnceInjectsOTLPEndpointConditionally(t *testing.T) {
 			cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-1")
 			cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(tr, nil)
 
-			eng, err := Build(cfg, st, cor, WithExtraDriver("otlp-capture", stubDriverFactory(drv)))
+			eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraDriver("otlp-capture", stubDriverFactory(drv)))
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
@@ -1788,7 +1789,7 @@ func TestEngineComparatorsListsRegisteredNames(t *testing.T) {
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor, WithExtraComparator("xcmp", stubComparatorFactory(extraStubComparator{})))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraComparator("xcmp", stubComparatorFactory(extraStubComparator{})))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1942,7 +1943,7 @@ func TestEngineContributedPhrasesResolvesInSortedComparatorOrder(t *testing.T) {
 
 	// Registered zeta-first so a correct implementation must REORDER, not merely
 	// preserve insertion order.
-	eng, err := Build(cfg, st, cor,
+	eng, err := Build(mustResolve(t, cfg), st, cor,
 		WithExtraComparator("zeta-cmp", stubComparatorFactory(phraseStubComparator{name: "zeta-cmp", phrases: []core.ContributedPhrase{zeta}})),
 		WithExtraComparator("alpha-cmp", stubComparatorFactory(phraseStubComparator{name: "alpha-cmp", phrases: []core.ContributedPhrase{alphaOne, alphaTwo}})),
 		WithExtraComparator("no-phrases", stubComparatorFactory(extraStubComparator{})),
@@ -1995,7 +1996,7 @@ func TestEngineContributedPhrasesIsEmptyWithoutContributors(t *testing.T) {
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor)
+	eng, err := Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -2031,7 +2032,7 @@ func buildPhraseEngine(t *testing.T, name string, cmp core.Comparator) *Engine {
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := correlate.New(func() string { return "run-1" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
 
-	eng, err := Build(cfg, st, cor, WithExtraComparator(name, stubComparatorFactory(cmp)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraComparator(name, stubComparatorFactory(cmp)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

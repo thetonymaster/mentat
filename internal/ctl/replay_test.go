@@ -23,14 +23,14 @@ func TestReplayFeatureEvaluatesStoredRunWithoutDriving(t *testing.T) {
 	// A target whose command would FAIL if driven — proving replay does NOT drive.
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubForestByID(st, func(string) (*trace.Trace, error) { return sampleForest(), nil })
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, _ := engine.Build(cfg, st, cor)
+	eng, _ := engine.Build(mustResolve(t, cfg), st, cor)
 
 	feature := writeTempFeature(t, `Feature: replay
   Scenario: stored run had the right tools
@@ -74,14 +74,14 @@ func TestReplayFeatureFailsWhenStoredRunDoesNotSatisfyFeature(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Config{
 				OTLPEndpoint: "x",
-				Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1}},
+				Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1, Completeness: noSettle}},
 			}
 			ctrl := gomock.NewController(t)
 			st := mocks.NewMockTraceStore(ctrl)
 			st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: tt.runID}}, nil).AnyTimes()
 			stubForestByID(st, func(string) (*trace.Trace, error) { return mismatchForest(tt.runID), nil })
 			cor := correlate.New(func() string { return tt.runID }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-			eng, _ := engine.Build(cfg, st, cor)
+			eng, _ := engine.Build(mustResolve(t, cfg), st, cor)
 
 			// Feature asserts "summarize" — the stored forest has "analyze" instead.
 			feature := writeTempFeature(t, `Feature: replay mismatch
@@ -126,9 +126,9 @@ func TestReplayFeatureRejectsEmptyRunID(t *testing.T) {
 			// No expectations on correlator — any call would fail the controller.
 			cfg := config.Config{
 				OTLPEndpoint: "x",
-				Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1}},
+				Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1, Completeness: noSettle}},
 			}
-			eng, err := engine.Build(cfg, st, cor)
+			eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 			if err != nil {
 				t.Fatalf("engine.Build: %v", err)
 			}
@@ -162,7 +162,7 @@ func writeTempFeature(t *testing.T, body string) string {
 func TestReplayFeatureHonorsCallerCancellation(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
@@ -176,7 +176,7 @@ func TestReplayFeatureHonorsCallerCancellation(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}).AnyTimes()
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -211,14 +211,14 @@ func TestReplayFeatureHonorsCallerCancellation(t *testing.T) {
 func TestReplayFeatureFailsOnUndefinedStep(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubForestByID(st, func(string) (*trace.Trace, error) { return sampleForest(), nil })
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, _ := engine.Build(cfg, st, cor)
+	eng, _ := engine.Build(mustResolve(t, cfg), st, cor)
 
 	feature := writeTempFeature(t, `Feature: replay
   Scenario: a step that matches no registered pattern

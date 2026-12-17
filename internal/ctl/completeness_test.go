@@ -31,7 +31,7 @@ import (
 func TestReplayResolvesViaKnownCompleteNotLiveResolve(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"false"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
@@ -41,7 +41,7 @@ func TestReplayResolvesViaKnownCompleteNotLiveResolve(t *testing.T) {
 	cor.EXPECT().ResolveComplete(gomock.Any(), st, "hist-run").Return(sampleForest(), nil).Times(1)
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

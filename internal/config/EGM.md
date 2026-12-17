@@ -1,11 +1,13 @@
 # config
 
 ## Overview
-Defines the configuration model, decodes it from YAML, and applies defaults and validation rules. [`internal/engine`](../engine/EGM.md) parses the poll durations and checks that adapters exist. This package imports only [`internal/core`](../core/EGM.md) from this module. All declarations are in [`config.go`](config.go).
+Defines the configuration model, decodes it from YAML, and applies defaults and validation rules. [`internal/engine`](../engine/EGM.md) parses the poll durations and checks that adapters exist. This package imports only [`internal/core`](../core/EGM.md) from this module. The model and its rules are in [`config.go`](config.go); [`resolved.go`](resolved.go) holds the resolved form.
 
 ## Interface
-- `Load(data []byte) (Config, error)`: strict YAML decode followed by `Resolve`
-- `Resolve(c *Config) error`: defaults, normalisation and validation, in place
+- `Load(data []byte) (Config, error)`: strict YAML decode, then the same rules as `Resolve`
+- `Resolve(cfg Config) (Resolved, error)`: defaults, normalisation and validation
+- `Resolved`: a config `Resolve` accepted, and the only form `engine` takes. `Config()` returns a copy of the settings, or an error for a zero `Resolved`
+- `Clone(c Config) Config`: a copy that shares no map or slice
 - `Config` and its parts: `Endpoint`, `PollSpec`, `Target`, `HTTP`, `Completeness`, `ExtractConfig`, `JudgeConfig`, `Pricing`, `ModelRate`, `RunBudget`
 - `(ExtractConfig).Policy()`: converts to `core.ExtractPolicy`
 - `DefaultRunTimeout`, `DefaultKillGrace`, `DefaultJudgeModel`
@@ -26,7 +28,8 @@ Defines the configuration model, decodes it from YAML, and applies defaults and 
 `poll.interval`, `poll.timeout` and `poll.stableFor` are neither defaulted nor validated here. `engine.BuildCorrelator` applies their defaults and rejects durations that do not parse. Negative values are accepted.
 
 ## Invariants
-- **A `Config` must be resolved before the engine uses it.** `Load` does this. A struct literal needs an explicit `Resolve`.
+- **The engine accepts only a `Resolved`**, and only `Resolve` can make a usable one. The result of `Load` goes through `Resolve` again, which leaves it unchanged.
+- **A `Resolved` never changes.** It shares no map or slice with the argument of `Resolve` or with any `Config` read from it. `Clone` must copy every map and slice reachable from `Config`; `TestCloneSharesNothingMutable` fails when a new one is missed.
 - **`Resolve` is idempotent** and keeps non-zero values that were set explicitly. Two exceptions: a negative `poll.searchLimit` becomes 100, and `http.url` and `http.method` are trimmed.
 - **Unknown YAML keys are errors** at every level of the first YAML document. Later documents in the same input are ignored. An empty document is valid and yields the defaults.
 - **Raw and resolved twins must agree.** The pairs are `RunTimeout` with `Budget`, `KillGrace` with `Budget.KillGrace`, and `SettleRaw` with `Settle`. Setting both to conflicting values is an error.
@@ -41,8 +44,7 @@ Defines the configuration model, decodes it from YAML, and applies defaults and 
 - `store: file` requires a non-blank `storePath`; the `http` adapter requires `http.url` and `http.method`.
 
 ## Side Effects
-- `Resolve` writes to the caller's `Config`, including its `Targets` map. Passing a copy of the struct does not protect the map: clone `Targets` first if it is shared, as the root package's `Run` does.
-- No I/O. `Load` takes bytes; callers read the file.
+- None. `Resolve` does not write to its argument, and `Load` takes bytes; callers read the file.
 
 ## Verification
 - Run: `go test ./internal/config/...`

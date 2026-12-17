@@ -911,9 +911,9 @@ func TestValidateReportsAnAmbiguousStepNamingBothPatterns(t *testing.T) {
 }
 
 // TestInspectionDoesNotMutateTheCallersConfig pins the same defence Run makes. cfg
-// arrives by value but Targets is a map, so config.Resolve would otherwise write
-// resolved targets into the CALLER's Config — and inspecting a suite must not change
-// the configuration the caller then runs.
+// arrives by value but Targets is a map, so it still shares its contents with the
+// CALLER's Config — and inspecting a suite must not change the configuration the caller
+// then runs.
 func TestInspectionDoesNotMutateTheCallersConfig(t *testing.T) {
 	b := newBus()
 	cfg := mentat.Config{

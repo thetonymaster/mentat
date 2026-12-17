@@ -111,6 +111,9 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 	} else if cfg, cerr := config.Load(data); cerr != nil {
 		findings = append(findings, steps.Finding{File: cfgPath, Class: "config", Message: cerr.Error()})
 		configOK = false
+	} else if resolved, rerr := config.Resolve(cfg); rerr != nil {
+		findings = append(findings, steps.Finding{File: cfgPath, Class: "config", Message: rerr.Error()})
+		configOK = false
 	} else {
 		for name := range cfg.Targets {
 			known[name] = true
@@ -119,7 +122,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 		// The config loads, but composing an engine from it may still fail. Report that
 		// here, through the engine's own checks, rather than certify a config that run
 		// refuses.
-		for _, d := range engine.CheckConfig(cfg) {
+		for _, d := range engine.CheckConfig(resolved) {
 			msg := d.Err.Error()
 			if d.Option != "" {
 				msg += fmt.Sprintf("; this binary sees built-ins only, so if your code registers it through %s, validate with the library's mentat.Validate", d.Option)

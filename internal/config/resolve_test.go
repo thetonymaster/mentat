@@ -9,6 +9,15 @@ import (
 	"github.com/thetonymaster/mentat/internal/core"
 )
 
+// resolveToConfig resolves c and reads the result back, for tests that assert on fields.
+func resolveToConfig(c Config) (Config, error) {
+	r, err := Resolve(c)
+	if err != nil {
+		return Config{}, err
+	}
+	return r.Config()
+}
+
 // TestResolveAppliesCompletenessKindDefaultOnCodePath is the first code-path
 // (non-YAML) resolution test: a Config built as a struct literal in Go must get
 // the same completeness kind-defaults Load applies to a YAML fixture — shell's
@@ -22,7 +31,8 @@ func TestResolveAppliesCompletenessKindDefaultOnCodePath(t *testing.T) {
 			"agent": {Adapter: "shell", Command: []string{"echo", "hi"}},
 		},
 	}
-	if err := Resolve(&cfg); err != nil {
+	cfg, err := resolveToConfig(cfg)
+	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	got := cfg.Targets["agent"].Completeness
@@ -39,8 +49,7 @@ func TestResolveAppliesCompletenessKindDefaultOnCodePath(t *testing.T) {
 // This is not academic — the CLI path re-enters Resolve (Load, then mentat.Run)
 // with an already-resolved Config, so a default that re-applied itself over an
 // already-resolved twin field would silently change the effective contract on
-// the second pass. Each row builds a FRESH Config (Targets is a map: a struct
-// copy would share it and both passes would mutate the same targets).
+// the second pass.
 func TestResolveIsIdempotent(t *testing.T) {
 	t.Parallel()
 
@@ -117,15 +126,12 @@ func TestResolveIsIdempotent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			once := tt.cfg()
-			if err := Resolve(&once); err != nil {
-				t.Fatalf("first Resolve on a fresh config: %v", err)
-			}
-			twice := tt.cfg()
-			if err := Resolve(&twice); err != nil {
+			once, err := resolveToConfig(tt.cfg())
+			if err != nil {
 				t.Fatalf("first Resolve: %v", err)
 			}
-			if err := Resolve(&twice); err != nil {
+			twice, err := resolveToConfig(once)
+			if err != nil {
 				t.Fatalf("second Resolve must be a no-op returning nil, got: %v", err)
 			}
 			if !reflect.DeepEqual(once, twice) {
@@ -209,7 +215,8 @@ func TestResolveCompletenessExplicitValueWins(t *testing.T) {
 				target.HTTP = HTTP{URL: "http://localhost:8080", Method: "POST"}
 			}
 			cfg := Config{Targets: map[string]Target{"a": target}}
-			if err := Resolve(&cfg); err != nil {
+			cfg, err := resolveToConfig(cfg)
+			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}
 			got := cfg.Targets["a"].Completeness
@@ -269,7 +276,7 @@ func TestResolveCompletenessTwinConflict(t *testing.T) {
 			t.Parallel()
 
 			cfg := Config{Targets: map[string]Target{"a": {Adapter: "shell", Completeness: tt.in}}}
-			err := Resolve(&cfg)
+			cfg, err := resolveToConfig(cfg)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Resolve err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -293,9 +300,9 @@ func TestResolveCompletenessTwinConflict(t *testing.T) {
 // suite and target level. This twin matters more than completeness because a zero
 // RunBudget is not a harmless default on the code path — engine.go:272 only arms
 // a deadline `if !budget.Unbounded && budget.Timeout > 0`, and shell.go:87 only
-// sets cmd.WaitDelay `if spec.KillGrace > 0`. So a hand-built Config that skips
-// resolution runs UNBOUNDED with no kill escalation, while the identical YAML
-// gets 5m/10s. Unbounded must therefore stay explicit (RunBudget's own contract:
+// sets cmd.WaitDelay `if spec.KillGrace > 0`. So a budget Resolve left at zero
+// would run UNBOUNDED with no kill escalation, while the identical YAML gets
+// 5m/10s. Unbounded must therefore stay explicit (RunBudget's own contract:
 // there is no magic zero Timeout meaning forever), and a zero KillGrace on an
 // otherwise-explicit budget takes the suite value rather than disarming the reap.
 func TestResolveBudgetLaws(t *testing.T) {
@@ -426,7 +433,7 @@ func TestResolveBudgetLaws(t *testing.T) {
 					"a": {Adapter: "shell", RunTimeout: tt.targetRunTimeout, Budget: tt.targetBudget},
 				},
 			}
-			err := Resolve(&cfg)
+			cfg, err := resolveToConfig(cfg)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Resolve err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -743,8 +750,8 @@ targets:
 			// `if !budget.Unbounded && budget.Timeout > 0`, and driver/shell.go:87 sets
 			// cmd.WaitDelay only `if spec.KillGrace > 0`. So a hand-built Config handed
 			// straight to the engine — zero RunBudget — ran with NO deadline and NO kill
-			// escalation, while byte-identical YAML got 5m/10s. engine.go:240-241 even
-			// documents the hole ("a zero-value budget from a hand-built config").
+			// escalation, while byte-identical YAML got 5m/10s. The engine has since
+			// stopped accepting a config that skipped Resolve.
 			// Resolve closes it: this row asserts not just equality but the two
 			// PROPERTIES those guards test, so the row fails if either regresses to zero.
 			name: "T012a zero budget on the code path gets the same bound as YAML",
@@ -771,8 +778,8 @@ targets:
 		{
 			// T012(b) divergence suspect: validateJudge's Load-only rules.
 			// VERDICT: confirmed-divergence-fixed for the temperature-pairing rule.
-			// EVIDENCE (read at build.go:98-104): Build's defense-in-depth re-check is
-			// ONLY `votes < 1 || votes%2 == 0`. votes=3 with temperature=0 is positive
+			// EVIDENCE (read at build.go:98-104, a re-check since deleted): Build's
+			// defense-in-depth was ONLY `votes < 1 || votes%2 == 0`. votes=3 with temperature=0 is positive
 			// and odd, so it sails through Build untouched — the code path burned 3x the
 			// judge cost on near-identical calls with no diagnostic, where YAML failed
 			// loudly at load. Routing this rule through Resolve is what closes it.
@@ -784,7 +791,7 @@ targets:
 		},
 		{
 			// T012(b), second half. VERDICT: confirmed-divergence-fixed.
-			// EVIDENCE: build.go re-checks votes only — it never inspects MaxCostUSD, so
+			// EVIDENCE: build.go re-checked votes only — it never inspected MaxCostUSD, so
 			// nothing downstream of a hand-built Config rejected a negative spend
 			// ceiling. JudgeConfig.MaxCostUSD's own doc commits to rejecting it "at load
 			// rather than silently treated as unlimited (Constitution IV)"; before
@@ -859,8 +866,7 @@ targets:
 			t.Parallel()
 
 			loaded, loadErr := Load([]byte(tt.yaml))
-			built := tt.code()
-			resolveErr := Resolve(&built)
+			built, resolveErr := resolveToConfig(tt.code())
 
 			if tt.wantErr {
 				if loadErr == nil {

@@ -22,6 +22,10 @@ import (
 // registers built-in drivers and comparators into it, then wires and returns a ready
 // *Engine that OWNS that registry.
 //
+// It takes only a resolved config, so it neither defaults nor re-checks what
+// config.Resolve guarantees. A zero config.Resolved is an error. Every factory gets its
+// own copy of the config: one that changes it affects neither the engine nor the others.
+//
 // Concurrency note: each Build owns its own registry (spec 007 US2, T010/T011), so two
 // Builds — sequential or concurrent — never share seam state: a custom registration in
 // one Run cannot leak into or race another. The Register* calls below write into that
@@ -29,7 +33,12 @@ import (
 // it, after which any stray Register* panics loudly. Concurrent readers (Engine.Drive,
 // Engine.Comparator) take the read lock, so the maps are safe to read while the godog
 // suite executes scenarios concurrently.
-func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...Option) (*Engine, error) {
+func Build(resolved config.Resolved, st core.TraceStore, cor core.Correlator, opts ...Option) (*Engine, error) {
+	cfg, err := resolved.Config()
+	if err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
+
 	// Resolve the injected logger (silent discard-handler default) and hand it to
 	// the drivers Build constructs. The correlator is a parameter Build never
 	// invokes (nil in tests), so its logger is injected upstream via
@@ -58,14 +67,9 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 	// justification was the only thing keeping the seam on a package-global map.
 	report.RegisterBuiltins(reg)
 
-	// Wire the LLM-judge seam and the "semantic" result matcher. The judge
-	// backend defaults to "claude" when unset (the documented default, resolved
-	// here) so zero-value/struct-literal cfgs keep building; only a non-empty,
-	// unregistered backend is the FR-005 hard error. Build is an ingestion
-	// boundary (callable directly with a raw config.Config, bypassing
-	// config.Load's validateJudge), so votes are validated the same way here:
-	// unset (0) defaults to 1, but a negative or even value is a loud error
-	// rather than a silently-coerced guess (Constitution IV, no silent fallbacks).
+	// Wire the LLM-judge seam and the "semantic" result matcher. An unregistered
+	// backend is the FR-005 hard error. The backend and vote count need no default or
+	// check here: config.Resolve has applied both.
 	judge.RegisterBuiltins(reg)
 
 	// Funnel custom driver/comparator/judge registrations from the public facade
@@ -83,25 +87,19 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 		return nil, err
 	}
 
-	backend, jf, err := lookupJudge(reg, cfg.Judge.Backend)
+	backend := cfg.Judge.Backend
+	jf, err := lookupJudge(reg, backend)
 	if err != nil {
 		return nil, err
 	}
-	j, err := jf(cfg)
+	j, err := jf(config.Clone(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("build judge %q: %w", backend, err)
 	}
 	if isNilSeam(j) {
 		return nil, fmt.Errorf("build judge %q: factory returned a nil judge with no error", backend)
 	}
-	votes := cfg.Judge.Votes
-	if votes == 0 {
-		votes = 1
-	}
-	if votes < 1 || votes%2 == 0 {
-		return nil, fmt.Errorf("judge.votes must be a positive odd integer, got %d", votes)
-	}
-	reg.RegisterMatcher("semantic", comparator.NewSemantic(j, votes))
+	reg.RegisterMatcher("semantic", comparator.NewSemantic(j, cfg.Judge.Votes))
 
 	// Apply internal/test matcher overrides AFTER the built-in and semantic matchers.
 	// Matchers have no facade collision check (WithExtraMatcher is an internal hook),
@@ -128,11 +126,7 @@ func Build(cfg config.Config, st core.TraceStore, cor core.Correlator, opts ...O
 
 	sems := map[string]chan struct{}{}
 	for name, t := range cfg.Targets {
-		n := t.MaxConcurrency
-		if n < 1 {
-			n = 1
-		}
-		sems[name] = make(chan struct{}, n)
+		sems[name] = make(chan struct{}, t.MaxConcurrency)
 	}
 	reg.Seal() // wiring complete: post-build registration now fails loudly (FR-009)
 
@@ -154,17 +148,13 @@ func registerBuiltinDrivers(reg *registry.Registry, logger *slog.Logger) {
 	reg.RegisterDriver("http", driver.NewHTTP(driver.WithLogger(logger)))
 }
 
-// lookupJudge resolves a judge backend to its name and factory. An empty backend means
-// "claude", the documented default; any other unregistered name is an error.
-func lookupJudge(reg *registry.Registry, backend string) (string, registry.JudgeFactory, error) {
-	if backend == "" {
-		backend = "claude"
-	}
+// lookupJudge resolves a judge backend to its factory; an unregistered name is an error.
+func lookupJudge(reg *registry.Registry, backend string) (registry.JudgeFactory, error) {
 	f, ok := reg.Judge(backend)
 	if !ok {
-		return "", nil, fmt.Errorf("unknown judge backend %q", backend)
+		return nil, fmt.Errorf("unknown judge backend %q", backend)
 	}
-	return backend, f, nil
+	return f, nil
 }
 
 // adapterErrors returns one error per target whose adapter has no registered driver.
@@ -259,7 +249,7 @@ func applyExtras(cfg config.Config, o options, reg *registry.Registry) error {
 		if _, exists := reg.Driver(ed.name); exists {
 			return fmt.Errorf("engine: WithDriver: adapter %q is already registered (a built-in or an earlier registration); adapter names must be unique", ed.name)
 		}
-		drv, err := ed.factory(cfg)
+		drv, err := ed.factory(config.Clone(cfg))
 		if err != nil {
 			return fmt.Errorf("engine: WithDriver: build driver %q: %w", ed.name, err)
 		}
@@ -275,7 +265,7 @@ func applyExtras(cfg config.Config, o options, reg *registry.Registry) error {
 		if _, exists := reg.Comparator(ec.name); exists {
 			return fmt.Errorf("engine: WithComparator: comparator %q is already registered (a built-in or an earlier registration); comparator names must be unique", ec.name)
 		}
-		cmp, err := ec.factory(cfg)
+		cmp, err := ec.factory(config.Clone(cfg))
 		if err != nil {
 			return fmt.Errorf("engine: WithComparator: build comparator %q: %w", ec.name, err)
 		}
@@ -291,7 +281,7 @@ func applyExtras(cfg config.Config, o options, reg *registry.Registry) error {
 		if _, exists := reg.Reporter(er.name); exists {
 			return fmt.Errorf("engine: WithReporter: reporter %q is already registered (a built-in or an earlier registration); reporter names must be unique", er.name)
 		}
-		rep, err := er.factory(cfg)
+		rep, err := er.factory(config.Clone(cfg))
 		if err != nil {
 			return fmt.Errorf("engine: WithReporter: build reporter %q: %w", er.name, err)
 		}

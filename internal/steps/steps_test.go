@@ -58,14 +58,14 @@ func stubStoredTrace(st *mocks.MockTraceStore, tr *trace.Trace) {
 func TestFeatureExercisesGrammarAgainstFakeEngine(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, happyTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -103,14 +103,14 @@ func TestFeatureExercisesGrammarAgainstFakeEngine(t *testing.T) {
 func TestFeatureGoesRedOnBadScenario(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, happyTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -171,7 +171,7 @@ func buildEng(t *testing.T, tr *trace.Trace, opts ...engine.Option) *engine.Engi
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Targets: map[string]config.Target{
-			"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1},
+			"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1, Completeness: noSettle},
 		},
 	}
 	ctrl := gomock.NewController(t)
@@ -179,7 +179,7 @@ func buildEng(t *testing.T, tr *trace.Trace, opts ...engine.Option) *engine.Engi
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, tr)
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor, opts...)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, opts...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -411,7 +411,7 @@ func TestPrecompileScenario(t *testing.T) {
 func TestCELScenarioInitFailsBeforeDrive(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"svc": {Adapter: "shell", Command: []string{"sh", "-c", "echo done"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
@@ -419,7 +419,7 @@ func TestCELScenarioInitFailsBeforeDrive(t *testing.T) {
 	st.EXPECT().FetchPayload(gomock.Any(), gomock.Any()).Times(0)
 	st.EXPECT().DecodePayload(gomock.Any(), gomock.Any()).Times(0)
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -658,14 +658,14 @@ func failingDriveEngine(t *testing.T, resolveErr error) *engine.Engine {
 	t.Helper()
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("run-1").AnyTimes()
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, resolveErr).AnyTimes()
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -811,7 +811,7 @@ func runsEngine(t *testing.T, tr *trace.Trace) *engine.Engine {
 	t.Helper()
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 4}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 4, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
@@ -819,7 +819,7 @@ func runsEngine(t *testing.T, tr *trace.Trace) *engine.Engine {
 	stubStoredTrace(st, tr)
 	var n int
 	cor := correlate.New(func() string { n++; return fmt.Sprintf("run-%d", n) }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -855,7 +855,7 @@ func badDistEngine(t *testing.T, withSearch, total int) *engine.Engine {
 	t.Helper()
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	withTrace := &trace.Trace{
 		Roots: []*trace.Span{{Name: "invoke_agent", Attrs: map[string]string{genai.Op: genai.OpInvokeAgent}}},
@@ -903,7 +903,7 @@ func badDistEngine(t *testing.T, withSearch, total int) *engine.Engine {
 	var n int
 	cor := correlate.New(func() string { n++; return fmt.Sprintf("run-%d", n) },
 		correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1007,14 +1007,14 @@ func TestInitializer_CollectsResults(t *testing.T) {
 
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, happyTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1159,14 +1159,14 @@ func shapePatternEngine(t *testing.T, expDir string) *engine.Engine {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Expectations: expDir,
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, shapeTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1244,7 +1244,7 @@ clauses:
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Expectations: expDir,
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
@@ -1253,7 +1253,7 @@ clauses:
 	st.EXPECT().FetchPayload(gomock.Any(), gomock.Any()).Times(0)
 	st.EXPECT().DecodePayload(gomock.Any(), gomock.Any()).Times(0)
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1562,14 +1562,14 @@ func shapeTrace() *trace.Trace {
 func TestFeatureExercisesShapeGrammar(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, shapeTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1606,14 +1606,14 @@ func TestFeatureExercisesShapeGrammar(t *testing.T) {
 func TestFeatureGoesRedOnBadShape(t *testing.T) {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, shapeTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -1987,7 +1987,7 @@ func captureInputEngine(t *testing.T) (*engine.Engine, *string) {
 			return "run-1"
 		}).Times(1)
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(happyTrace(), nil).Times(1)
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -2094,14 +2094,14 @@ func shellBodyEngine(t *testing.T) *engine.Engine {
 	t.Helper()
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Times(0)
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-	eng, err := engine.Build(cfg, st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

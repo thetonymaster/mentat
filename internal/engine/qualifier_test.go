@@ -32,6 +32,9 @@ func (s stubVerdictComparator) Compare(context.Context, core.Evidence, core.Expe
 	return s.v, s.err
 }
 
+// qualifierHTTP completes the http targets, which config.Resolve requires. Nothing is sent.
+var qualifierHTTP = config.HTTP{URL: "http://localhost:8080", Method: "POST"}
+
 // qualifierEngine builds an engine with a request-scoped (http, 5s settle → bounded)
 // target "web" and a spawned (shell → unbounded) target "cli", plus the caller's
 // stub comparator registered as "stub-verdict".
@@ -40,19 +43,19 @@ func qualifierEngine(t *testing.T, cmp core.Comparator) *Engine {
 	cfg := config.Config{
 		OTLPEndpoint: "x",
 		Targets: map[string]config.Target{
-			"web": {Adapter: "http", MaxConcurrency: 1, Completeness: config.Completeness{Mode: "settle", Settle: 5 * time.Second}},
+			"web": {Adapter: "http", HTTP: qualifierHTTP, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "settle", Settle: 5 * time.Second}},
 			"cli": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "settle", Settle: 2 * time.Second}},
 			// Strict-mode counterparts (FR-009): a strict contract asserts exact
 			// completeness, so it must NOT carry the ingestion-window qualifier on ANY
 			// adapter kind — including the request-scoped "web-strict".
-			"web-strict": {Adapter: "http", MaxConcurrency: 1, Completeness: config.Completeness{Mode: "strict", Settle: 5 * time.Second}},
+			"web-strict": {Adapter: "http", HTTP: qualifierHTTP, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "strict", Settle: 5 * time.Second}},
 			"cli-strict": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "strict", Settle: 2 * time.Second}},
 		},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := Build(cfg, st, cor, WithExtraComparator("stub-verdict", stubComparatorFactory(cmp)))
+	eng, err := Build(mustResolve(t, cfg), st, cor, WithExtraComparator("stub-verdict", stubComparatorFactory(cmp)))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

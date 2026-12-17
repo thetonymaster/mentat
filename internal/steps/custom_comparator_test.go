@@ -103,14 +103,14 @@ func customComparatorEngine(t *testing.T, opts ...engine.Option) *engine.Engine 
 	t.Helper()
 	cfg := config.Config{
 		OTLPEndpoint: "x",
-		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1}},
+		Targets:      map[string]config.Target{"bot": {Adapter: "shell", Command: []string{"sh", "-c", "echo hi"}, MaxConcurrency: 1, Completeness: noSettle}},
 	}
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	st.EXPECT().Query(gomock.Any(), gomock.Any()).Return([]core.TraceRef{{TraceID: "r"}}, nil).AnyTimes()
 	stubStoredTrace(st, happyTrace())
 	cor := correlate.New(func() string { return "r" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(cfg, st, cor, opts...)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, opts...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -432,6 +432,7 @@ func sensitivityEngine(t *testing.T, mode string, c core.Comparator) *engine.Eng
 		Targets: map[string]config.Target{
 			"web": {
 				Adapter:        "http",
+				HTTP:           unusedHTTP,
 				MaxConcurrency: 1,
 				Completeness:   config.Completeness{Mode: mode, Settle: 5 * time.Second},
 			},
@@ -440,7 +441,7 @@ func sensitivityEngine(t *testing.T, mode string, c core.Comparator) *engine.Eng
 	ctrl := gomock.NewController(t)
 	st := mocks.NewMockTraceStore(ctrl)
 	cor := mocks.NewMockCorrelator(ctrl)
-	eng, err := engine.Build(cfg, st, cor, withComparator("revenue-shape", c))
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, withComparator("revenue-shape", c))
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}

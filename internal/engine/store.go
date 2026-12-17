@@ -12,8 +12,13 @@ import (
 // BuildStore is the store composition root: it registers the built-in store
 // factories, then resolves the store named by cfg.Store. Unknown names are a
 // hard error (no silent fallback). Engine.Build keeps taking a built TraceStore
-// so hermetic tests can inject store.NewInMemStore directly.
-func BuildStore(cfg config.Config, opts ...Option) (core.TraceStore, error) {
+// so hermetic tests can inject store.NewInMemStore directly. A zero config.Resolved is
+// an error, as it is for Build.
+func BuildStore(resolved config.Resolved, opts ...Option) (core.TraceStore, error) {
+	cfg, err := resolved.Config()
+	if err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
 	o := resolveOptions(opts)
 	// Owns a fresh registry per call (spec 007 US2, T010/T011): two BuildStores never
 	// share store-factory state, so a custom store name reused across Runs cannot leak
