@@ -2,8 +2,10 @@ package ctl
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,6 +225,60 @@ func TestWriteFixture(t *testing.T) {
 				}
 				if child.ParentIndex != 0 {
 					t.Fatalf("child of cross-trace root parentIndex: got %d, want 0", child.ParentIndex)
+				}
+			}
+		})
+	}
+}
+
+// TestWriteFixtureRoundTripsLoadedFixture pins that a loaded fixture can be saved
+// and loaded again without losing anything the two formats share: the tree (by
+// position, since names repeat), attributes and status.
+func TestWriteFixtureRoundTripsLoadedFixture(t *testing.T) {
+	t.Parallel()
+	paths, err := filepath.Glob("../../testdata/traces/*/*.json")
+	if err != nil {
+		t.Fatalf("glob fixtures: %v", err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("no fixtures found under testdata/traces")
+	}
+	load := func(t *testing.T, path string) *trace.Trace {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %q: %v", path, err)
+		}
+		tr, err := store.LoadFixture(data)
+		if err != nil {
+			t.Fatalf("LoadFixture %q: %v", path, err)
+		}
+		return tr
+	}
+	// parentPos is the position of s's parent in tr.Spans, -1 for a root.
+	parentPos := func(tr *trace.Trace, s *trace.Span) int {
+		return slices.IndexFunc(tr.Spans, func(p *trace.Span) bool { return s.ParentID != "" && p.ID == s.ParentID })
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			before := load(t, path)
+			saved := filepath.Join(t.TempDir(), "saved.json")
+			if err := WriteFixture(before, saved); err != nil {
+				t.Fatalf("WriteFixture: %v", err)
+			}
+			after := load(t, saved)
+			if len(after.Spans) != len(before.Spans) || len(after.Roots) != len(before.Roots) {
+				t.Fatalf("got %d spans/%d roots, want %d/%d", len(after.Spans), len(after.Roots), len(before.Spans), len(before.Roots))
+			}
+			// WriteFixture emits roots first; every captured fixture already does.
+			for i, want := range before.Spans {
+				got := after.Spans[i]
+				if got.Name != want.Name || got.Status != want.Status || !maps.Equal(got.Attrs, want.Attrs) {
+					t.Errorf("span %d = %+v, want %+v", i, got, want)
+				}
+				if g, w := parentPos(after, got), parentPos(before, want); g != w {
+					t.Errorf("span %d (%q) parent position = %d, want %d", i, want.Name, g, w)
 				}
 			}
 		})

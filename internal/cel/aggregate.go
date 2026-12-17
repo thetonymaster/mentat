@@ -1,7 +1,9 @@
 package cel
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"sort"
@@ -24,10 +26,11 @@ type AggregateEngine struct{ env *celgo.Env }
 
 // AggregateProgram is a type-checked aggregate expression whose result is bool.
 type AggregateProgram struct {
-	expr   string
-	prg    celgo.Program
-	fields map[string]bool
-	plan   *detailPlan // non-nil only for a canonical aggregate comparison
+	expr    string
+	prg     celgo.Program
+	fields  map[string]bool
+	indexed map[string]bool
+	plan    *detailPlan // non-nil only for a canonical aggregate comparison
 }
 
 // Fields returns the set of record field names selected by the expression (e.g.
@@ -39,6 +42,15 @@ func (p *AggregateProgram) Fields() map[string]bool {
 	for k, v := range p.fields {
 		out[k] = v
 	}
+	return out
+}
+
+// References returns every record field name the expression reads by a name known at
+// compile time: the selections in Fields plus constant-key indexes such as r["status"].
+// A computed key is not included. The comparator uses this for its driver-failed check.
+func (p *AggregateProgram) References() map[string]bool {
+	out := p.Fields()
+	maps.Copy(out, p.indexed)
 	return out
 }
 
@@ -76,7 +88,7 @@ func (e *AggregateEngine) Compile(expr string) (*AggregateProgram, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cel: aggregate %q: %w", expr, err)
 	}
-	return &AggregateProgram{expr: expr, prg: prg, fields: referencedFields(celAst), plan: plan}, nil
+	return &AggregateProgram{expr: expr, prg: prg, fields: referencedFields(celAst), indexed: indexedFields(celAst), plan: plan}, nil
 }
 
 // Eval runs the program against bound vars (must include "runs").
@@ -92,6 +104,15 @@ func (p *AggregateProgram) Eval(vars map[string]any) (bool, error) {
 	return b, nil
 }
 
+// IsMissingField reports whether err is an evaluation failure caused by reading field
+// from a record that does not bind it. The comparator uses it to tell "this run has no
+// such value" from every other evaluation error. cel-go exports no type for this, but its
+// errors compare by exact message under errors.Is, so a field that merely shares a prefix
+// does not match.
+func IsMissingField(err error, field string) bool {
+	return errors.Is(err, errors.New("no such key: "+field))
+}
+
 // referencedFields returns the set of record field names the expression selects
 // (e.g. r.tokens, r.cost), so the comparator binds only the trace-derived fields the
 // expression actually uses — mirroring single-run bindVars reference-gating (§6).
@@ -104,6 +125,23 @@ func referencedFields(a *celgo.Ast) map[string]bool {
 		fields[n.AsSelect().FieldName()] = true
 	}
 	return fields
+}
+
+// indexedFields returns the constant string keys the expression indexes with, e.g.
+// "status" for r["status"].
+func indexedFields(a *celgo.Ast) map[string]bool {
+	keys := map[string]bool{}
+	nav := ast.NavigateAST(a.NativeRep())
+	for _, n := range ast.MatchDescendants(nav, ast.FunctionMatcher(operators.Index)) {
+		key := n.AsCall().Args()[1]
+		if key.Kind() != ast.LiteralKind {
+			continue
+		}
+		if s, ok := key.AsLiteral().(types.String); ok {
+			keys[string(s)] = true
+		}
+	}
+	return keys
 }
 
 // toFloats converts a CEL list value into a []float64.

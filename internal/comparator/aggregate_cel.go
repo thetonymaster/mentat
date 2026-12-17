@@ -3,6 +3,7 @@ package comparator
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -78,18 +79,17 @@ func (c *aggregateCEL) Aggregate(_ context.Context, evs []core.Evidence, e core.
 	if err != nil {
 		return core.Verdict{}, err
 	}
-	fields := prg.Fields()
-	boundaryRef := fields["status"] || fields["exitCode"] || fields["bodyText"] || fields["answer"]
+	fields, refs := prg.Fields(), prg.References()
+	boundaryRef := slices.ContainsFunc(boundaryFields, func(f string) bool { return refs[f] })
+	// An expression that consults failed/failureKind may be guarding its boundary reads;
+	// whether the guard protects them is only decidable by evaluating it.
+	guarded := refs["failed"] || refs["failureKind"]
 	records := make([]any, 0, len(evs))
 	for i, ev := range evs {
-		// R4.3 (A6): an expression referencing a boundary field over a driver-failed
-		// sample (no real Output) is a hard error — never a fabricated zero.
-		if boundaryRef && !hasRealOutput(ev) {
-			detail := ev.FailureMsg
-			if detail == "" {
-				detail = ev.FailureKind
-			}
-			return core.Verdict{}, fmt.Errorf("aggregate-cel: run %d (%s) has no boundary output (driver failed: %s); guard with r.failed or fix the run", i, ev.RunID, detail)
+		// R4.3 (A6): an unguarded expression referencing a boundary field over a
+		// driver-failed sample (no real Output) is a hard error — never a fabricated zero.
+		if boundaryRef && !guarded && !hasRealOutput(ev) {
+			return core.Verdict{}, fmt.Errorf("aggregate-cel: %s; guard with r.failed or fix the run", noBoundaryOutput(i, ev))
 		}
 		rec, err := c.record(ev, fields)
 		if err != nil {
@@ -99,16 +99,52 @@ func (c *aggregateCEL) Aggregate(_ context.Context, evs []core.Evidence, e core.
 	}
 	pass, err := prg.Eval(map[string]any{celengine.VarRuns: records})
 	if err != nil {
-		return core.Verdict{}, err
+		return core.Verdict{}, explainMissingBoundary(err, evs)
 	}
 	detail, err := buildCoreDetail(prg, exp.Expr, records)
 	if err != nil {
-		return core.Verdict{}, fmt.Errorf("aggregate-cel: %w", err)
+		return core.Verdict{}, explainMissingBoundary(fmt.Errorf("aggregate-cel: %w", err), evs)
 	}
 	if pass {
 		return core.Verdict{Pass: true, Detail: detail}, nil
 	}
 	return core.Verdict{Pass: false, Reasons: []string{aggregateReason(exp.Expr, evs, detail)}, Detail: detail}, nil
+}
+
+// boundaryFields are the record fields bound from the driver's Output, and therefore the
+// ones a driver-failed run does not have.
+var boundaryFields = []string{"status", "exitCode", "bodyText", "answer"}
+
+// noBoundaryOutput describes a driver-failed run i: which run it is and why it failed.
+func noBoundaryOutput(i int, ev core.Evidence) string {
+	detail := ev.FailureMsg
+	if detail == "" {
+		detail = ev.FailureKind
+	}
+	return fmt.Sprintf("run %d (%s) has no boundary output (driver failed: %s)", i, ev.RunID, detail)
+}
+
+// explainMissingBoundary names the driver-failed runs when err is an evaluation failure
+// caused by reading a boundary field: of the run records, only a driver-failed one lacks
+// them. CEL does not say which map it was reading, so every driver-failed run is listed,
+// and the attribution is inferred from the key name: an expression that indexes some other
+// map with a missing key of the same name is blamed on them too (the CEL cause stays
+// wrapped). Any other error is returned unchanged.
+func explainMissingBoundary(err error, evs []core.Evidence) error {
+	i := slices.IndexFunc(boundaryFields, func(f string) bool { return celengine.IsMissingField(err, f) })
+	if i < 0 {
+		return err
+	}
+	var runs []string
+	for j, ev := range evs {
+		if !hasRealOutput(ev) {
+			runs = append(runs, noBoundaryOutput(j, ev))
+		}
+	}
+	if len(runs) == 0 {
+		return err
+	}
+	return fmt.Errorf("aggregate-cel: %s; the expression reads %q there without an effective r.failed guard: %w", strings.Join(runs, ", "), boundaryFields[i], err)
 }
 
 // hasRealOutput reports whether the sample carries a real driver Output: a run that
@@ -121,9 +157,10 @@ func hasRealOutput(ev core.Evidence) bool {
 // record builds the per-run CEL map. runId/failed/failureKind are always bound so
 // r.failed guards work over any sample. Boundary fields (status/exitCode/bodyText/
 // answer) are bound only for samples with a real Output — never fabricated for a
-// driver-failed sample (the caller guards references to them). Each trace-derived
-// field is bound only when the expression references it (cost/services hard-error on
-// absent data, so binding them unconditionally would break agent runs).
+// driver-failed sample, so a read the expression does not guard is an evaluation error.
+// Each trace-derived field is bound only when the expression references it
+// (cost/services hard-error on absent data, so binding them unconditionally would break
+// agent runs).
 func (c *aggregateCEL) record(ev core.Evidence, fields map[string]bool) (map[string]any, error) {
 	rec := map[string]any{
 		"runId":       ev.RunID,

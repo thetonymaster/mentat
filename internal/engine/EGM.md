@@ -1,0 +1,49 @@
+# engine
+
+## Overview
+The composition root and run lifecycle. It wires the built-in and custom seams together, drives the system under test, resolves its trace into `core.Evidence`, and invokes comparators. Wiring is in [`build.go`](build.go), [`store.go`](store.go) and [`correlator.go`](correlator.go); the lifecycle is in [`engine.go`](engine.go).
+
+## Interface
+
+**Composition**
+- `Build(cfg, st, cor, opts...) (*Engine, error)`
+- `BuildStore(cfg, opts...) (core.TraceStore, error)`
+- `BuildCorrelator(cfg, logger) (core.Correlator, error)`; poll defaults are a 200ms interval, a 30s timeout and 3 stable rounds
+- `NewLogger(w, verbose, debug) *slog.Logger`
+- `Option`: `WithLogger`, `WithExtraDriver`, `WithExtraComparator`, `WithExtraReporter`, `WithExtraJudge`, `WithExtraStore`, `WithExtraMatcher`
+
+**`Engine` methods**
+- Running: `Drive`, `DriveN`, `DriveNInput`, `PinRun`
+- Judging: `Compare`, `Aggregate`
+- Lookups: `Comparator`, `Comparators`, `AggregateComparator`, `Reporter`, `Reporters`, `Adapter`, `ShapePattern`, `Pricing`
+- `ContributedPhrases() []PhraseBinding`: each comparator-contributed Gherkin phrase with its comparator's name
+
+**Built-ins registered**
+- Drivers: `shell`, `http`. Stores: `tempo`, `file`. Judge: `claude`. Reporters: `json`, `html`, `junit`.
+- Comparators: `sequence`, `budgets`, `result`, `cel`, `shape`, `retries`. Aggregate comparator: `aggregate-cel`.
+- Result matchers: `exact`, `contains`, `regex`, `json-subset`, `status`, `schema`, `semantic`.
+
+## Invariants
+- **Construct engines only through `Build`.** A struct literal skips the registry, the concurrency limits and the phrase snapshot.
+- **Resolve the config first.** Nothing here calls `config.Resolve`. `Build` only defaults the judge backend and votes and raises concurrency limits to at least 1, so an unresolved config runs without a timeout or settle window, and `BuildStore` rejects an empty store name. `Build` rejects a negative or even number of judge votes.
+- **Nil seams are errors.** `Build` and `BuildStore` fail on a nil custom factory, and on a factory they run that returns nil without an error.
+- **Each engine owns its own sealed [registry](../registry/EGM.md).** Registrations never cross engines.
+- **Custom names must be unique.** A custom driver, comparator, reporter, judge or store that reuses a name is an error, reported before its factory runs. `WithExtraMatcher` is the exception: it is an internal hook that overwrites.
+- **Options go to the right function.** `BuildStore` uses only `WithExtraStore`; `Build` uses all the others. Passing one to the wrong function is silently ignored.
+- **Every target's adapter must have a registered driver**, or `Build` fails. The judge factory also runs in every `Build`, even if no scenario uses it.
+- **Contributed phrases are captured once, during `Build`**, ordered by comparator name. `ContributedPhrases` returns a copy. `PhraseBinding` must hold only value types for that copy to be complete.
+- **The per-target slot covers the driver call only.** It is released before trace resolution, which has its own limit of 8 per engine.
+- **The run budget covers waiting for a slot, driving and resolving together.**
+- **`Drive` and `DriveN` report failures differently.** `Drive` returns an error. `DriveN` and `DriveNInput` record a driver or resolve failure as `Evidence` with `Failed` set and continue, so check each `Evidence`. They return an error for `n < 1`, for an unknown target, for a resolve failure on a pinned engine, or when the context is found cancelled before a run starts or after a parallel batch.
+- **`PinRun` must be called before any concurrent use.** A pinned engine never runs the target, returns evidence without driver `Output`, and rejects `n > 1`.
+- **The engine, not the comparator, adds completeness qualifiers.** `Compare` and `Aggregate` add one when the assertion is marked sensitive, the target uses `http`, its mode is not `strict`, and the engine is not pinned.
+- **`OTEL_EXPORTER_OTLP_ENDPOINT` is passed to the target only when configured**, so an empty setting does not override the ambient value.
+
+## Side Effects
+- Runs the target through its driver (a process for `shell`, a request for `http`) and reads traces through the store.
+- `Build` reads sidecar expectation files from the `cfg.Expectations` path. A blank or missing directory is not an error, so a mistyped path passes `Build`. `BuildStore` reads the fixture directory when the store is `file`.
+- `DriveNInput` starts one goroutine per run when `parallel` is true and waits for all of them.
+- Logs through the injected logger; silent by default.
+
+## Verification
+- Run: `go test ./internal/engine/...`

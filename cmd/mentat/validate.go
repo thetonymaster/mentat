@@ -110,7 +110,10 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 		expDir = cfg.Expectations
 	}
 
-	expOK := true
+	// The expectations dir is named by the config, so without one it is unknown:
+	// Load("") then succeeds with an empty set, which says nothing about whether a
+	// referenced shape exists.
+	expOK := configOK
 	pats, perr := expectations.Load(expDir)
 	if perr != nil {
 		findings = append(findings, steps.Finding{File: expDir, Class: "expectations", Message: perr.Error()})

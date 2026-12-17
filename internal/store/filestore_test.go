@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,7 +109,7 @@ func TestLoadFixtureRejectsMalformedParentIndex(t *testing.T) {
 		wantErr   bool
 		wantSubs  []string
 		wantRoots []string          // expected root span names (valid case)
-		wantPar   map[string]string // span name -> expected ParentID (valid case)
+		wantPar   map[string]string // span name -> expected parent span name (valid case)
 	}{
 		{
 			name:      "valid root and parent load",
@@ -188,9 +189,90 @@ func TestLoadFixtureRejectsMalformedParentIndex(t *testing.T) {
 					t.Fatalf("root %d = %q, want %q", i, tr.Roots[i].Name, name)
 				}
 			}
+			nameByID := map[string]string{}
 			for _, sp := range tr.Spans {
-				if want, ok := tt.wantPar[sp.Name]; ok && sp.ParentID != want {
-					t.Fatalf("span %q ParentID = %q, want %q", sp.Name, sp.ParentID, want)
+				nameByID[sp.ID] = sp.Name
+			}
+			for _, sp := range tr.Spans {
+				if want, ok := tt.wantPar[sp.Name]; ok && nameByID[sp.ParentID] != want {
+					t.Fatalf("span %q ParentID = %q (span %q), want the ID of span %q", sp.Name, sp.ParentID, nameByID[sp.ParentID], want)
+				}
+			}
+		})
+	}
+}
+
+// goldenFixtures returns every captured fixture under testdata/traces, keyed by
+// path. An empty match is fatal: a glob that finds nothing would let the tests
+// built on it pass over zero fixtures.
+func goldenFixtures(t *testing.T) map[string][]byte {
+	t.Helper()
+	paths, err := filepath.Glob("../../testdata/traces/*/*.json")
+	if err != nil {
+		t.Fatalf("glob fixtures: %v", err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("no fixtures found under testdata/traces")
+	}
+	out := make(map[string][]byte, len(paths))
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read fixture %q: %v", p, err)
+		}
+		out[p] = data
+	}
+	return out
+}
+
+// TestLoadFixtureAssignsUniqueSpanIDs pins the identity a loaded fixture carries:
+// every span has a non-empty ID unique within the trace, and ParentID is the ID of
+// the span parentIndex names. Names cannot serve as identity because captured
+// fixtures repeat them, so the expected parent is read from the raw parentIndex.
+func TestLoadFixtureAssignsUniqueSpanIDs(t *testing.T) {
+	t.Parallel()
+	cases := goldenFixtures(t)
+	cases["repeated parent names"] = []byte(`{"spans":[
+		{"name":"root","parentIndex":-1},
+		{"name":"chat","parentIndex":0},
+		{"name":"chat","parentIndex":0},
+		{"name":"tool","parentIndex":2},
+		{"name":"tool","parentIndex":1}]}`)
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var raw struct {
+				Spans []struct {
+					ParentIndex int `json:"parentIndex"`
+				} `json:"spans"`
+			}
+			if err := json.Unmarshal(data, &raw); err != nil {
+				t.Fatalf("unmarshal raw fixture: %v", err)
+			}
+			tr, err := LoadFixture(data)
+			if err != nil {
+				t.Fatalf("LoadFixture: %v", err)
+			}
+			if len(tr.Spans) != len(raw.Spans) {
+				t.Fatalf("spans = %d, want %d", len(tr.Spans), len(raw.Spans))
+			}
+			seen := map[string]int{}
+			for i, sp := range tr.Spans {
+				if sp.ID == "" {
+					t.Fatalf("span %d (%q) has an empty ID", i, sp.Name)
+				}
+				if prev, dup := seen[sp.ID]; dup {
+					t.Fatalf("spans %d and %d share ID %q", prev, i, sp.ID)
+				}
+				seen[sp.ID] = i
+			}
+			for i, sp := range tr.Spans {
+				want := ""
+				if pi := raw.Spans[i].ParentIndex; pi != -1 {
+					want = tr.Spans[pi].ID
+				}
+				if sp.ParentID != want {
+					t.Errorf("span %d (%q) ParentID = %q, want %q", i, sp.Name, sp.ParentID, want)
 				}
 			}
 		})
@@ -491,6 +573,42 @@ func TestInMemStoreDecodePayloadDecodesSuppliedBytes(t *testing.T) {
 			t.Fatalf("spans len = %d, want 3 (the snapshot); decode leaked post-fetch store state", len(got.Spans))
 		}
 	})
+}
+
+// TestInMemStoreDecodePayloadRebuildsFixtureRoot pins the root aliasing for a
+// fixture-loaded trace. The rebuild looks roots up by span ID, so it is only
+// correct when the loader gives each span its own: with shared IDs the root
+// resolves to whichever span came last.
+func TestInMemStoreDecodePayloadRebuildsFixtureRoot(t *testing.T) {
+	t.Parallel()
+	for name, data := range goldenFixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr, err := LoadFixture(data)
+			if err != nil {
+				t.Fatalf("LoadFixture: %v", err)
+			}
+			st := NewInMemStore(map[string]*trace.Trace{"run-1": tr})
+			payload, err := st.FetchPayload(context.Background(), "run-1")
+			if err != nil {
+				t.Fatalf("FetchPayload: %v", err)
+			}
+			got, err := st.DecodePayload("run-1", payload)
+			if err != nil {
+				t.Fatalf("DecodePayload: %v", err)
+			}
+			if len(got.Roots) != len(tr.Roots) {
+				t.Fatalf("roots = %d, want %d", len(got.Roots), len(tr.Roots))
+			}
+			// Compare positions within Spans rather than names, which repeat.
+			for i := range tr.Roots {
+				want := slices.Index(tr.Spans, tr.Roots[i])
+				if at := slices.Index(got.Spans, got.Roots[i]); at != want {
+					t.Errorf("root %d aliases span %d (%q), want span %d (%q)", i, at, got.Roots[i].Name, want, tr.Roots[i].Name)
+				}
+			}
+		})
+	}
 }
 
 // TestInMemStoreDecodePayloadErrors pins the hard-error paths (constitution IV

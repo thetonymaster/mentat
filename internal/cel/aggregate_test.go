@@ -1,6 +1,7 @@
 package cel
 
 import (
+	"maps"
 	"testing"
 )
 
@@ -160,6 +161,62 @@ func TestAggregateReferencedFields(t *testing.T) {
 	}
 	if f["services"] || f["latencyMs"] {
 		t.Fatalf("did not expect services/latencyMs, got %v", f)
+	}
+}
+
+// TestAggregateReferences pins how the two field sets differ: References also sees a
+// constant-key index, while Fields, which gates trace-field binding, sees only selections.
+func TestAggregateReferences(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		expr           string
+		wantFields     map[string]bool
+		wantReferences map[string]bool
+	}{
+		{
+			name:           "selection is in both",
+			expr:           `mean(r, r.cost) < 1.0`,
+			wantFields:     map[string]bool{"cost": true},
+			wantReferences: map[string]bool{"cost": true},
+		},
+		{
+			name:           "constant string index is a reference only",
+			expr:           `rate(r, !r["failed"] && r.status == 200) >= 0.5`,
+			wantFields:     map[string]bool{"status": true},
+			wantReferences: map[string]bool{"failed": true, "status": true},
+		},
+		{
+			name:           "integer index names no field",
+			expr:           `runs[0].status == 200`,
+			wantFields:     map[string]bool{"status": true},
+			wantReferences: map[string]bool{"status": true},
+		},
+		{
+			name:           "computed key is invisible to both",
+			expr:           `rate(r, r["sta" + "tus"] == 200) >= 0.5`,
+			wantFields:     map[string]bool{},
+			wantReferences: map[string]bool{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			eng, err := NewAggregateEngine()
+			if err != nil {
+				t.Fatalf("NewAggregateEngine: %v", err)
+			}
+			prg, err := eng.Compile(tt.expr)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if got := prg.Fields(); !maps.Equal(got, tt.wantFields) {
+				t.Errorf("Fields = %v, want %v", got, tt.wantFields)
+			}
+			if got := prg.References(); !maps.Equal(got, tt.wantReferences) {
+				t.Errorf("References = %v, want %v", got, tt.wantReferences)
+			}
+		})
 	}
 }
 
