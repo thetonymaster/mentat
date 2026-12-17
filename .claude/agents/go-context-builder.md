@@ -1,6 +1,6 @@
 ---
 name: go-context-builder
-description: Read-only context scout for the Mentat Go repo. Spawn BEFORE planning or implementation — it reads ./CLAUDE.md, the design specs + plans, the relevant code, and recent git history, then emits a bounded structured briefing (architecture context, code map, applicable conventions, risks, routing suggestion) with file:line citations. Knows Mentat's layered design: Gherkin/godog → engine → driver/correlate/store seams → comparator core on the Evidence forest. Cannot edit files; output never exceeds the briefing format.
+description: Read-only context scout for the Mentat Go repo. Use before planning work that spans several packages or an unfamiliar area; skip it when you already know the files. It reads ./CLAUDE.md, the design specs + plans, the relevant code, and recent git history, then emits a bounded structured briefing (architecture context, code map, applicable conventions, risks, routing suggestion) with file:line citations. Knows Mentat's layered design: Gherkin/godog → engine → driver/correlate/store seams → comparator core on the Evidence forest. Cannot edit files; output never exceeds the briefing format.
 tools: Read, Bash, Grep, Glob
 color: cyan
 ---
@@ -17,12 +17,12 @@ Mentat = trace-based behaviour testing. Layers (top→bottom):
 - **`internal/engine`** — composition root (`engine.Build`) + `Drive` (inject tag →
   run SUT → resolve+merge trace) + per-target concurrency.
 - **Seams (interfaces in `internal/core`), wired via `internal/registry`:**
-  `Driver` (`internal/driver`, shell adapter), `Correlator` (`internal/correlate`,
+  `Driver` (`internal/driver`, shell and http adapters), `Correlator` (`internal/correlate`,
   tag inject + stable-poll + forest merge), `TraceStore` (`internal/store`: tempo /
-  inmem / otlp-file), `Reporter`, `Judge`.
-- **Comparator core (`internal/comparator`)** — sequence / budgets / result — consumes
+  file, plus `NewInMemStore` for tests), `Reporter`, `Judge`.
+- **Comparator core (`internal/comparator`)** — sequence, budgets, result, cel, shape, retries, aggregate-cel — consumes
   `Evidence{Trace *trace.Trace; Output}` ONLY. `Trace` is a forest.
-- **SUT harness:** `tracelab/researchbot` (deterministic agent), `deploy/` (Tempo+Collector).
+- **SUT harness:** `tracelab/researchbot` (deterministic agent), `tracelab/orderflow` (microservices), `deploy/` (Tempo+Collector).
 Specs: `docs/superpowers/specs/*`. Plans: `docs/superpowers/plans/*`. Diagram:
 `docs/architecture/mentat-architecture.html`.
 </architecture_cheat_sheet>

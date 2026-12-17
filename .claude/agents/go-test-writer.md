@@ -52,12 +52,12 @@ Output a `VERIFY:` line per test: `Ran <name> — Result: PASS/FAIL/DID NOT RUN`
   required. **Never** combine it with `t.Setenv` / `t.Chdir` (they panic under
   `t.Parallel()`); leave those tests serial.
 - **Mocks = uber gomock** for `core` interfaces (`Driver`, `TraceStore`, `Correlator`,
-  `Reporter`, `Judge`). Use `ctrl := gomock.NewController(t)`, `m.EXPECT().Method(args).Return(...)`,
+  `Comparator`, `Matcher`, `Judge`). Use `ctrl := gomock.NewController(t)`, `m.EXPECT().Method(args).Return(...)`,
   and let the controller's `t.Cleanup` assert satisfaction. Regenerate via
   `go generate ./...` (ask go-coder to add the `//go:generate` directive if missing).
   A fixed-value struct stub is acceptable ONLY when no call-count/argument
   verification is needed; otherwise gomock.
-- **Hermetic:** unit tests use the `inmem`/`otlp-file` `TraceStore` + gomock — no
+- **Hermetic:** unit tests use the in-memory (`store.NewInMemStore`) or `file` `TraceStore` + gomock — no
   network, no Docker. Live-Tempo tests carry `//go:build e2e` and assume `make harness-up`.
 - **e2e authoring pattern (`e2e/`):** new scenarios exec the prebuilt `mentatBin`
   (built once in `e2e/main_test.go`'s `TestMain`), **never** `go run ./cmd/mentat`

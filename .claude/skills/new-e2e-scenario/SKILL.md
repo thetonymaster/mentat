@@ -33,7 +33,7 @@ is a file there (agent vs service, happy vs meta are split across `*_test.go` /
 | `e2e/orderflow_meta_test.go` | Service-path (http/baggage) L3 meta-table — same shape over the microservice SUT. |
 | `e2e/e2e_test.go` | `TestHappyScenarioPasses` — the agent-path "must pass" shape. |
 | `e2e/orderflow_test.go` | `TestOrderflowHappyPasses` — the service-path (http/baggage) "must pass" shape. |
-| `mentat.yaml` | The targets: `research-agent` (shell/researchbot) and `checkout` (http/orderflow). Your `Given … target` names one of these. |
+| `mentat.yaml` | The targets. Most scenarios use `research-agent` (shell/researchbot) or `checkout` (http/orderflow); the others back specific meta-tests. Your `Given … target` names one of them. |
 | `features/` and `features/meta/` | Existing `.feature` files and the Gherkin steps you compose from — don't invent new `Then` phrases here (that's a comparator + step-def change; see `new-comparator`). |
 
 ## The non-negotiable test conventions
