@@ -29,6 +29,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   services and the reference broker witness) with eight scenarios and `verify.sh`,
   which proves each of nine injected defects fails its scenario for the named reason.
 
+- **`tracelab/triagebot`, a real LLM agent as a lab system**: an SRE triage agent built
+  with Normandy (Elixir) and Claude. Five scenarios check its diagnosis, the tools it used
+  or avoided, tokens and cost. `verify.sh` proves with scripted models, without an API
+  key, that each kind of misbehaviour fails its scenario for the named reason.
+
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair
   using only the standard library, and a CI gate applies it to every pair of the 40

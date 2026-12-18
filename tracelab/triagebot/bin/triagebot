@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the compiled agent. Build it first with `mix compile`.
+cd "$(dirname "$0")/.." || exit 1
+exec mix run --no-compile --no-deps-check -e 'Triagebot.CLI.main(System.argv())' -- "$@"
