@@ -38,6 +38,9 @@ Shared derivations:
 - A wrong expectation type, a nil trace that is needed, or malformed trace data is an error. A failed assertion is a `Verdict` with `Pass: false` and reasons.
 - `Trace` is a forest. Nothing may assume a single root.
 - Budgets are inclusive upper limits: a value equal to the limit passes.
+- Usage repeated on nested spans counts once (`usage.go`). When a span and the spans below it both carry a token count, the span's value must equal the sum below it, either of everything or of everything outside nested `invoke_agent` spans. Then only the spans below count. Any other value is an error. Input and output are checked separately. A span with nothing below it, siblings and separate roots add up.
+- Emitted cost follows the same rule, with a tolerance for float rounding only (`usage_cost.go`). If some calls below have tokens but no emitted cost, the outer emitted cost replaces the calls its own tokens match, and it is an error if they match none or cannot single them out. Counted tokens above an emitted cost are an error.
+- The rule reads only `gen_ai.*` attributes and parent links. A parent id shared by several spans, or a parent cycle, is an error. It cannot detect extra usage that happens to equal the sum below it.
 - Emitted `gen_ai.usage.cost_usd` beats derived cost for a span. Otherwise cost comes from tokens and the pricing table, using the span's model or the trace's only model. Several distinct models with no model on the span, or an unpriced model, is an error. With no pricing table only emitted cost counts.
 - A cost assertion with no cost data is an error in `budgets` and CEL. Only `CostOrZero` treats absent cost as 0.
 - An `execute_tool` span without a tool name, or any span without `service.name` when services are read, is an error. In a selector, a missing attribute is just a non-match.

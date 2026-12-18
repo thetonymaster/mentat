@@ -462,8 +462,8 @@ expression references are bound; the trace-derived ones require a resolved trace
 | `body` | dyn | response body parsed as JSON (bound only when referenced) |
 | `bodyText` | string | raw response body |
 | `answer` | string | extracted answer text |
-| `tokens` | int | total tokens across the trace |
-| `cost` | double | total cost in USD, via the pricing table |
+| `tokens` | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error |
+| `cost` | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as `tokens` |
 | `latencyMs` | int | wall-clock envelope in milliseconds |
 | `errors` | int | number of ERROR-status spans |
 | `tools` | list(string) | tool-call names, in call order |
