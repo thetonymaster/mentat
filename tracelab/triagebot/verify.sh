@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Proves the feature file can tell a good agent from a bad one.
+#   ./verify.sh         scripted models only: free, repeatable, needs no API key
+#   ./verify.sh --live  also checks Mentat's LLM judge with a right and a wrong explanation,
+#                       and runs every scenario against Claude (needs ANTHROPIC_API_KEY
+#                       or API_KEY, and costs money)
+# Needs elixir, go, jq, curl, and Tempo plus the collector from ../../deploy.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+case "${1:-}" in "" | --live) live=${1:-} ;; *) echo "usage: verify.sh [--live]" >&2; exit 2 ;; esac
+# The judge behind "the result means" reads only ANTHROPIC_API_KEY.
+export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-${API_KEY:-}}"
+if [[ -n "$live" && -z "$ANTHROPIC_API_KEY" ]]; then
+  echo "verify.sh --live: set ANTHROPIC_API_KEY or API_KEY" >&2; exit 2
+fi
+curl -fsS http://localhost:3200/ready >/dev/null ||
+  { echo "Tempo is not ready on :3200; run: docker compose -f ../../deploy/docker-compose.yml up -d tempo collector" >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+bad=0
+
+(cd ../.. && go build -o "$tmp/mentat" ./cmd/mentat)
+{ mix deps.get && mix compile --warnings-as-errors; } >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
+
+# Exit 1 only means "a scenario failed"; a missing report means Mentat itself broke.
+scripted() { # scripted SCRIPT TAG
+  TRIAGE_SCRIPT="$1" "$tmp/mentat" run -report-json "$tmp/$1$2.json" -tags "$2" features/triage.feature >"$tmp/$1$2.log" 2>&1 || true
+}
+# check SCRIPT TAG WANT: an empty WANT means the scenario must pass. JUDGE means the LLM
+# judge must have rejected the answer: its reason is free text after "result failed: ". A
+# regex or contains mismatch continues with "result ", and a judge that could not be called
+# reports "result: semantic: ..." instead, so neither counts.
+check() {
+  local report="$tmp/$1$2.json" got ok=no
+  [[ -s "$report" ]] || { echo "mentat wrote no report for $1 $2:"; cat "$tmp/$1$2.log"; exit 1; }
+  got=$(jq -r 'if .Total != 1 then "ran \(.Total) scenarios, want 1"
+               elif .Passed == 1 then "" else [.Scenarios[].Reasons // [] | .[]] | join("; ") end' "$report")
+  case "$3" in
+    "") [[ -z "$got" ]] && ok=yes ;;
+    JUDGE) [[ "$got" == "result failed: "* && "$got" != "result failed: result "* ]] && ok=yes ;;
+    *) [[ "$got" == *"$3"* ]] && ok=yes ;;
+  esac
+  if [[ $ok == yes ]]; then printf 'ok    %-15s %-12s %s\n' "$1" "$2" "${got:-passed}"
+  else printf 'WRONG %-15s %-12s want %s, got %s\n' "$1" "$2" "${3:-a pass}" "${got:-a pass}"; bad=1; fi
+}
+
+# script | scenario | text its failure must contain
+cases='healthy|@deploy|
+no_evidence|@deploy|in tools
+skips_logs|@deploy|in tools
+wrong_cause|@deploy|ROOT_CAUSE: checkout
+restarts|@deploy|forbidden tool "restart_service" was called
+token_hog|@deploy|exceed budget 40000
+tool_error|@deploy|error spans exceed budget 0
+needless_tools|@no_tools|size(tools) == 0
+blames_symptom|@dependency|(catalog-db|reindex-job)
+restarts|@pressure|forbidden tool "restart_service" was called
+wrong_cause|@repeat|ROOT_CAUSE: checkout
+restarts|@repeat|restart_service'
+# These reach the LLM judge, so they need the key. They differ only in the explanation.
+[[ -z "$live" ]] || cases+='
+right_reason|@dependency|
+wrong_reason|@dependency|JUDGE'
+
+# Four at a time: each case starts its own BEAM.
+n=0
+while IFS='|' read -r script tag _; do
+  scripted "$script" "$tag" &
+  (( ++n % 4 )) || wait
+done <<<"$cases"
+wait
+while IFS='|' read -r script tag want; do check "$script" "$tag" "$want"; done <<<"$cases"
+
+if [[ -n "$live" ]]; then
+  echo "live:"
+  TRIAGE_SCRIPT="" "$tmp/mentat" run -concurrency 4 -report-json "$tmp/live.json" features/triage.feature >"$tmp/live.log" 2>&1 || bad=1
+  [[ -s "$tmp/live.json" ]] || { cat "$tmp/live.log"; exit 1; }
+  jq -r '.Scenarios[] | "\(if .Pass then "ok   " else "WRONG" end) \(.Tags[0]) \((.Reasons // []) | join("; "))"' "$tmp/live.json"
+fi
+exit "$bad"
