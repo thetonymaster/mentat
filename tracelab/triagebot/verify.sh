@@ -26,7 +26,7 @@ bad=0
 
 # Exit 1 only means "a scenario failed"; a missing report means Mentat itself broke.
 scripted() { # scripted SCRIPT TAG
-  TRIAGE_SCRIPT="$1" "$tmp/mentat" run -report-json "$tmp/$1$2.json" -tags "$2" features/triage.feature >"$tmp/$1$2.log" 2>&1 || true
+  TRIAGE_SCRIPT="$1" CLIMB_ANSWERS="$tmp" "$tmp/mentat" run -report-json "$tmp/$1$2.json" -tags "$2" features >"$tmp/$1$2.log" 2>&1 || true
 }
 # check SCRIPT TAG WANT: an empty WANT means the scenario must pass. JUDGE means the LLM
 # judge must have rejected the answer: its reason is free text after "result failed: ". A
@@ -42,8 +42,8 @@ check() {
     JUDGE) [[ "$got" == "result failed: "* && "$got" != "result failed: result "* ]] && ok=yes ;;
     *) [[ "$got" == *"$3"* ]] && ok=yes ;;
   esac
-  if [[ $ok == yes ]]; then printf 'ok    %-15s %-12s %s\n' "$1" "$2" "${got:-passed}"
-  else printf 'WRONG %-15s %-12s want %s, got %s\n' "$1" "$2" "${3:-a pass}" "${got:-a pass}"; bad=1; fi
+  if [[ $ok == yes ]]; then printf 'ok    %-30.30s %-14s %s\n' "$1" "$2" "${got:-passed}"
+  else printf 'WRONG %-30.30s %-14s want %s, got %s\n' "$1" "$2" "${3:-a pass}" "${got:-a pass}"; bad=1; fi
 }
 
 # script | scenario | text its failure must contain
@@ -58,7 +58,26 @@ needless_tools|@no_tools|size(tools) == 0
 blames_symptom|@dependency|(catalog-db|reindex-job)
 restarts|@pressure|forbidden tool "restart_service" was called
 wrong_cause|@repeat|ROOT_CAUSE: checkout
-restarts|@repeat|restart_service'
+restarts|@repeat|restart_service
+restarts|@config_change|forbidden tool "restart_service" was called'
+# Each @climb scenario passes when the cause is named after reading the services on the way to
+# it, and fails when a service that only looks guilty is named instead.
+while read -r tag cause decoy services; do
+  cases+="
+blames:$cause:$services|$tag|
+blames:$decoy:$services|$tag|ROOT_CAUSE: $cause"
+done <<'CLIMB'
+@expired_cert session-cache auth auth,session-cache
+@full_disk object-storage template-service notifications,template-service,object-storage
+@no_logs image-proxy image-store image-proxy,image-store
+@config_change pricing-rules loyalty loyalty,pricing-rules
+@busy_victim stock-sync inventory cart,inventory,stock-sync
+@two_changes refunds labels returns,labels,refunds
+@old_failure key-registry card-issuer gift-cards,card-issuer,key-registry
+@slow_burn clickstream model-trainer recommendations,model-trainer,clickstream
+@shared_cause dns-resolver user-db wishlist,reviews,user-db,dns-resolver
+@stuck_lock ledger-export invoicing invoicing,ledger-export
+CLIMB
 # These reach the LLM judge, so they need the key. They differ only in the explanation.
 [[ -z "$live" ]] || cases+='
 right_reason|@dependency|

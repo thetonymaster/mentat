@@ -7,6 +7,12 @@ targets:
     command: ["./bin/triagebot"]
     run_timeout: 3m
     max_concurrency: 4
+  # The same agent, for climb.sh: it also saves each answer, which Mentat's report leaves out.
+  triagebot-recorded:
+    adapter: shell
+    command: ["./bin/record"]
+    run_timeout: 3m
+    max_concurrency: 4
 pricing:
   claude-opus-5-5: { inputPerMTok: 4.0, outputPerMTok: 20.0 }
   # The default judge behind "the result means". Mentat refuses to finish a run whose judge
