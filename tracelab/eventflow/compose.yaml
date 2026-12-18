@@ -1,0 +1,71 @@
+# Self-contained stack. Host ports differ from deploy/docker-compose.yml, so both
+# can run at once: API 8090, Tempo 3210, RabbitMQ UI 15672 (guest/guest).
+# API_PORT, TEMPO_PORT, RABBIT_UI_PORT and IMAGE override them for a second copy.
+name: eventflow
+
+x-service: &service
+  build: .
+  image: ${IMAGE:-eventflow:local}
+  environment:
+    RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+    BUG: ${BUG:-}
+  depends_on:
+    rabbitmq: { condition: service_healthy }
+    collector: { condition: service_started }
+  restart: on-failure
+  healthcheck:
+    test: ["CMD", "/eventflow", "-healthcheck"]
+    interval: 1s
+    timeout: 3s
+    retries: 30
+
+services:
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    ports: ["127.0.0.1:${RABBIT_UI_PORT:-15672}:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 10s
+      retries: 20
+  tempo:
+    image: grafana/tempo:2.5.0
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["../../deploy/tempo.yaml:/etc/tempo.yaml:ro"]
+    ports: ["127.0.0.1:${TEMPO_PORT:-3210}:3200"]
+  collector:
+    image: otel/opentelemetry-collector:0.105.0
+    command: ["--config=/etc/otel-collector.yaml"]
+    volumes: ["../../deploy/otel-collector.yaml:/etc/otel-collector.yaml:ro"]
+    depends_on: [tempo]
+
+  inventory: { <<: *service, command: ["-service=inventory"] }
+  payment: { <<: *service, command: ["-service=payment"] }
+  shipping: { <<: *service, command: ["-service=shipping"] }
+  notification: { <<: *service, command: ["-service=notification"] }
+  # Turns on RabbitMQ's firehose for vhost / and emits one ROUTE span per publish:
+  # the obligations Mentat's ledger checks against the consumers' process spans.
+  witness:
+    <<: *service
+    command: ["-service=witness"]
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      RABBITMQ_MGMT_URL: ${RABBITMQ_MGMT_URL:-http://guest:guest@rabbitmq:15672}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+      # Queues nothing is expected to read: routing there owes no work.
+      WITNESS_IGNORE_QUEUES: dead-letters
+  api:
+    <<: *service
+    command: ["-service=api"]
+    ports: ["127.0.0.1:${API_PORT:-8090}:8080"]
+    # An event published before its consumer has bound a queue is lost, and one
+    # published before the witness listens has no ROUTE span, so the front door
+    # opens last.
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+      payment: { condition: service_healthy }
+      shipping: { condition: service_healthy }
+      notification: { condition: service_healthy }
+      witness: { condition: service_healthy }
