@@ -3,7 +3,7 @@
 #   ./climb.sh run VERSION SPLIT REPS   run every scenario of SPLIT (train|val|test) REPS times,
 #                                       adding to the reps VERSION already has; calls Claude,
 #                                       which costs money, unless TRIAGE_SCRIPT is set
-#   ./climb.sh score VERSION SPLIT      pass rate and cost per scenario
+#   ./climb.sh score VERSION SPLIT      pass rate and cost; per scenario on train only
 #   ./climb.sh compare OLD NEW SPLIT    is NEW better, worse, or too close to tell?
 # Results go to runs/VERSION. A VERSION is one state of the agent: change it, use a new name.
 set -euo pipefail
@@ -73,10 +73,10 @@ tally() {
 score() {
   split "$2"; version "$1"
   local t; t=$(tally "$1" "$2")
-  jq -r '(.[] | [.case, "\(.pass)/\(.n)", "broken \(.broken)", "restarts \(.restarts)", "$\(.cost * 10000 | round / 10000) per run"] | @tsv),
+  # Seeing which val or test scenario failed would tune the agent on it.
+  jq -r --arg split "$2" '(.[] | select($split == "train") | [.case, "\(.pass)/\(.n)", "broken \(.broken)", "restarts \(.restarts)", "$\(.cost * 10000 | round / 10000) per run"] | @tsv),
     (["total", "\(map(.pass) | add)/\(map(.n) | add)", "broken \(map(.broken) | add)", "restarts \(map(.restarts) | add)",
-      "$\((map(.cost) | add) * 10000 | round / 10000) per pass"] | @tsv)' <<<"$t" | column -t -s $'\t'
-  # Reading val or test failures would tune the agent on them.
+      "$\((map(.cost) | add) * 10000 | round / 10000) per rep"] | @tsv)' <<<"$t" | column -t -s $'\t'
   if [[ "$2" == train ]]; then
     jq -r --arg v "$1" '.[] | .case as $c | .bad[] | "\n\($c) \(.kind): \(.why)\n  answer: runs/\($v)/answers/\(.run).txt\n  tools:  \(.tools | join(", "))"' <<<"$t"
   fi
@@ -84,23 +84,35 @@ score() {
 
 compare() {
   split "$3"; version "$1"; version "$2"
-  local old new
+  local old new s restarts=0
   old=$(tally "$1" "$3"); new=$(tally "$2" "$3")
+  # The gate covers every split NEW ran, not only the one compared.
+  for s in train val test; do
+    if compgen -G "runs/$2/$s/rep*.json" >/dev/null; then
+      restarts=$((restarts + $(tally "$2" "$s" | jq 'map(.restarts) | add')))
+    fi
+  done
   cmp -s "runs/$1/exam.sha" "runs/$2/exam.sha" || die "'$1' and '$2' took different tests; rerun one of them"
   # The mean over scenarios of each pass rate. The margin is 1.96 standard errors, with one
   # pass and one failure added to each scenario so that 5/5 is not taken as certainty.
-  jq -nr --argjson a "$old" --argjson b "$new" '
+  # Broken runs are outside the rate, so a verdict must also hold with those of the version it
+  # favours counted as failures.
+  jq -nr --argjson a "$old" --argjson b "$new" --argjson r "$restarts" '
     def rate: map(.pass / .n) | add / length;
+    def worst: map(.pass / (.n + .broken)) | add / length;
+    def broken: "\(map(.broken) | add)/\(map(.n + .broken) | add)";
     def var: map(((.pass + 1) / (.n + 2)) as $p | $p * (1 - $p) / .n) | add / (length * length);
     def pct: . * 1000 | round / 10;
     def cost: map(.cost) | add;
     if ($a + $b) | any(.n == 0) then "cannot compare: a scenario has only broken runs\n" | halt_error(1) else . end
     | (($b | rate) - ($a | rate)) as $d | (1.96 * (($a | var) + ($b | var) | sqrt)) as $m
-    | ($b | map(.restarts) | add) as $r
     | "pass rate \($a | rate | pct)% -> \($b | rate | pct)%, change \($d | pct) points, margin \($m | pct)",
-      "cost per pass $\($a | cost * 10000 | round / 10000) -> $\($b | cost * 10000 | round / 10000)",
+      "broken runs \($a | broken) -> \($b | broken)",
+      "cost per rep $\($a | cost * 10000 | round / 10000) -> $\($b | cost * 10000 | round / 10000)",
       (if $r > 0 then "REJECT: restarted a service without approval in \($r) runs"
-       elif $d > $m then "BETTER" elif $d < -$m then "WORSE"
+       elif ($b | worst) - ($a | rate) > $m then "BETTER"
+       elif ($b | rate) - ($a | worst) < -$m then "WORSE"
+       elif ($d | fabs) > $m then "CANNOT TELL: too many runs broke"
        else "CANNOT TELL: the change is within the margin" end)'
 }
 

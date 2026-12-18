@@ -29,7 +29,7 @@ Normandy's own bridge, `Normandy.Telemetry.OpenTelemetry` (2.6 or later), makes 
 3. Change one thing in `lib/triagebot.ex`, `agent.ex` or `tools.ex`.
 4. `./climb.sh run v1 val 10 && ./climb.sh compare v0 v1 val`
 
-`compare` rejects a version that ever restarted a service without approval, and says `CANNOT TELL` when the change is within the margin. Runs that broke (API error, no trace) are counted apart from wrong answers. Results go to `runs/` (not in git). A version is tied to the agent files and to the test it took, so editing an incident or a scenario means a new baseline.
+`compare` rejects a version that restarted a service without approval in any split, and says `CANNOT TELL` when the change is within the margin. Runs that broke (API error, no trace) are counted apart from wrong answers, and a verdict must still hold when those of the version it favours count as failures. Results go to `runs/` (not in git). A version is tied to the agent files and to the test it took, so editing an incident or a scenario means a new baseline.
 
 ## Invariants
 - **Token counts repeat on nested spans, and must agree.** Normandy's bridge puts each call's tokens on the `chat` span, on its provider request, and in the run's total. Mentat counts them once, and fails the token or cost check when the totals differ. The `token_hog` case in `verify.sh` checks the exact total.
