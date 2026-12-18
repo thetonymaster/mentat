@@ -244,6 +244,7 @@ mode (below) rather than trusting the settle window.
 | spawned (`shell`) | process exit (drive-return) + settle window (default `2s`) + feature-002 stability gate | complete forest, *provided* the SUT flushes on exit and spawns no surviving children |
 | request-scoped (`http`) | response received (drive-return) + settle window (default `5s`) + stability gate | **bounded, not exact** — spans exported after the window are missed; completeness-sensitive verdicts carry the ingestion-window qualifier |
 | any target, `completeness: { mode: strict }` | exactly one in-trace sentinel; resolved forest count == declared count | exact completeness or a hard error — never a verdict over partial evidence |
+| any target, `completeness: { mode: ledger }` | every message the broker routed for the run has been processed + stability gate | every routed message processed, or a hard error; no time window decides a pass |
 
 Configure the window (and mode) per target in `mentat.yaml`; an omitted block means
 settle mode with the adapter's kind-default window:
@@ -253,7 +254,7 @@ targets:
   orderflow:
     adapter: http
     completeness:
-      mode: settle     # "settle" (default) or "strict"
+      mode: settle     # "settle" (default), "strict" or "ledger"
       settle: 8s       # Go duration; overrides the adapter default; 0 is the weakest config
 ```
 
@@ -271,6 +272,40 @@ A short, exceeded, missing, or duplicated count is a distinct, descriptive
 resolution error naming the declared and observed values — never a comparator
 verdict over partial evidence.
 
+### Ledger mode: event-driven systems
+
+A request-scoped target that hands work to a message broker answers before the work
+happens, so no settle window is safe: a consumer can act after it closes, and an
+absence assertion then passes over a partial trace. Ledger mode judges the run only
+when every message the broker routed for it has been processed. Each run is closed
+by its own `test.run.id`, so it works with parallel scenarios. The normative contract
+is [`specs/016-message-ledger/contracts/ledger-contract.md`](specs/016-message-ledger/contracts/ledger-contract.md).
+
+- The system under test puts `messaging.message.id` on its publish spans, and emits a
+  `receive` span when a consumer takes a message and a `process` span (its child)
+  when the work is done, each with `messaging.message.id` and
+  `messaging.destination.name`; the `process` span also carries
+  `test.ledger.outcome`, `done` or `requeued`, so a delivery put back on the queue
+  keeps its item open.
+- A **broker witness** adds one `route` span per publish whose
+  `test.ledger.consumers` lists the destinations that owe work for it. The reference
+  witness, for RabbitMQ, is in [`tracelab/eventflow`](tracelab/eventflow/EGM.md).
+- The run concludes when every publish is routed, every listed destination has a
+  `process` span for the message with outcome `done`, every `receive` has its `process`, and the stability
+  gate holds. A messaging span that breaks the span contract (a missing attribute, a
+  span holding two roles, a repeated publish id; see the contract) is an immediate
+  error; an open ledger at the poll timeout is an error naming what is still owed.
+
+```yaml
+targets:
+  eventflow:
+    adapter: http
+    completeness: { mode: ledger }   # no settle value: setting one is a load error
+```
+
+Set the poll timeout above the slowest legitimate flow, backlogs included: it is the
+point where an open ledger becomes an error, never a pass.
+
 ### The ingestion-window qualifier
 
 Request-scoped, non-strict runs cannot prove exactness, so their
@@ -283,7 +318,12 @@ trace-completeness: bounded by ingestion window (settle 5s); spans exported late
 ```
 
 The duration reflects the target's effective settle value. Strict-mode verdicts
-never carry the qualifier, even on request-scoped targets.
+never carry the qualifier, even on request-scoped targets. Ledger-mode targets carry
+their own on the same verdicts (completeness-sensitive, live runs), on every adapter:
+
+```text
+trace-completeness: message ledger closed (every routed message processed); spans outside the ledger are bounded by the stability gate only
+```
 
 ### Grandchild-process limitation (until feature 003)
 

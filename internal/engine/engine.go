@@ -121,12 +121,24 @@ func completenessContract(t config.Target) core.CompletenessContract {
 // (request-scoped, non-strict), rendered by reporters verbatim on pass AND fail.
 const qualifierBounded = "trace-completeness: bounded by ingestion window (settle %s); spans exported later are not observed"
 
-// boundedQualifier returns the completeness qualifier for a contract when — and only
-// when — the contract is bounded: request-scoped (Kind=="request") AND non-strict
+// qualifierLedger is the ledger-mode completeness qualifier, attached under the same
+// rules as qualifierBounded (completeness-sensitive, unpinned) to every ledger-mode
+// target.
+const qualifierLedger = "trace-completeness: message ledger closed (every routed message processed); spans outside the ledger are bounded by the stability gate only"
+
+// boundedQualifier returns the completeness qualifier for a contract, if any. Ledger
+// mode always carries the ledger qualifier. Otherwise a qualifier applies when — and
+// only when — the contract is bounded: request-scoped (Kind=="request") AND non-strict
 // (Mode != "strict"). Spawned contracts settle to a complete forest and strict
 // contracts assert exact completeness, so neither carries the caveat (FR-009). The
 // bool is false when no qualifier applies.
 func boundedQualifier(c core.CompletenessContract) (string, bool) {
+	// Ledger mode has no settle window to name: it proves every routed message was
+	// processed, not that spans outside the ledger all arrived — on any adapter kind,
+	// since the consumers are other processes than a spawned SUT.
+	if c.Mode == "ledger" {
+		return qualifierLedger, true
+	}
 	if c.Kind == "request" && c.Mode != "strict" {
 		return fmt.Sprintf(qualifierBounded, c.Settle), true
 	}

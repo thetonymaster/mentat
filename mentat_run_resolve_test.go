@@ -72,7 +72,7 @@ func TestRunResolvesConfigBeforeDriving(t *testing.T) {
 					tg.Completeness = mentat.Completeness{Mode: "bogus"}
 				})}
 			},
-			wantSubs: []string{"resolving config", `target "bot"`, `completeness.mode must be "settle" or "strict"`},
+			wantSubs: []string{"resolving config", `target "bot"`, `completeness.mode must be "settle", "strict" or "ledger"`},
 		},
 		{
 			// inventory #11 — validatePricing is Resolve-only; the engine converts

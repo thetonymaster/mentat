@@ -8,6 +8,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Added
 
+- **Completeness mode `ledger` for event-driven systems (016).** A request-scoped
+  target that hands work to a broker answers before the work happens, so a settle
+  window can close before a consumer acts and an absence assertion passes over a
+  partial trace. In ledger mode a run is judged only when every message the broker
+  routed for it has been processed: a broker witness adds a `route` span listing the
+  destinations that owe work (`test.ledger.consumers`), and each consumer's `process`
+  span with `test.ledger.outcome=done` settles its item (a `requeued` one does not). No time window decides a pass; an open ledger at the poll
+  timeout is an error naming what is still owed, and a messaging span missing a
+  required attribute is an immediate error. Each run closes on its own `test.run.id`,
+  so it works with parallel scenarios.
+
+  **Measured on `tracelab/eventflow`** (RabbitMQ), with shipping acting 12s late on an
+  unpaid order: settle 5s passed the scenario that forbids shipping; ledger mode
+  failed it in 3 of 3 runs of the full suite at concurrency 8, including behind a
+  backlog. The healthy suite ran in 10–11s against 15s in settle mode, because no
+  fixed window is sat out. Contract: `specs/016-message-ledger/contracts/ledger-contract.md`.
+
+- **`tracelab/eventflow`, an event-driven lab system** (REST API, RabbitMQ, five
+  services and the reference broker witness) with eight scenarios and `verify.sh`,
+  which proves each of nine injected defects fails its scenario for the named reason.
+
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair
   using only the standard library, and a CI gate applies it to every pair of the 40

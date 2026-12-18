@@ -122,8 +122,9 @@ type Target struct {
 // (Constitution IV: no silent fallback — an unknown mode or a bad/negative duration
 // is a hard, named load error).
 type Completeness struct {
-	// Mode is "settle" (the default when empty) or "strict"; any other value is a
-	// hard load error. Load normalises an empty Mode to "settle".
+	// Mode is "settle" (the default when empty), "strict" or "ledger"; any other
+	// value is a hard load error. Load normalises an empty Mode to "settle". Ledger
+	// mode takes no settle value: setting one alongside it is a load error.
 	Mode string `yaml:"mode"`
 	// SettleRaw is the raw `settle` YAML value, a Go duration string (e.g. "2s"). An
 	// empty value applies the adapter kind-default (shell 2s / http 5s). Load parses
@@ -443,7 +444,7 @@ func validateExtract(target, adapter string, e ExtractConfig) (*regexp.Regexp, e
 
 // resolveCompleteness validates a target's completeness block and resolves the
 // effective settle window (feature 008, contracts §4). Mode must be "settle" (empty
-// → "settle") or "strict"; any other value is a hard load error naming the target
+// → "settle"), "strict" or "ledger" (no settle value allowed); any other value is a hard load error naming the target
 // and the offending value. SettleRaw must be a Go duration string: unparsable wraps
 // the parse error and negative is rejected, both naming the target; zero is allowed.
 // An omitted SettleRaw applies the adapter kind-default window.
@@ -453,8 +454,20 @@ func resolveCompleteness(target, adapter string, c Completeness) (Completeness, 
 		c.Mode = "settle"
 	case "settle", "strict":
 		// keep as written
+	case "ledger":
+		// Ledger mode concludes on the run's closed obligation ledger, never on a
+		// window, so it has no settle value and no kind-default. Any settle written
+		// alongside it — even zero — states a window the mode would ignore, so it is
+		// a hard error rather than a silently discarded value.
+		if raw := strings.TrimSpace(c.SettleRaw); raw != "" {
+			return Completeness{}, fmt.Errorf(`target %q: completeness.settle %q is not allowed with mode "ledger" (ledger mode concludes on the closed ledger, not a window); remove settle`, target, raw)
+		}
+		if c.Settle != 0 {
+			return Completeness{}, fmt.Errorf(`target %q: Completeness.Settle %s is not allowed with mode "ledger" (ledger mode concludes on the closed ledger, not a window); remove it`, target, c.Settle)
+		}
+		return c, nil
 	default:
-		return Completeness{}, fmt.Errorf(`target %q: completeness.mode must be "settle" or "strict", got %q`, target, c.Mode)
+		return Completeness{}, fmt.Errorf(`target %q: completeness.mode must be "settle", "strict" or "ledger", got %q`, target, c.Mode)
 	}
 	raw := strings.TrimSpace(c.SettleRaw)
 	if raw == "" {
