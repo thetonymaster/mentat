@@ -208,8 +208,8 @@ expression references are bound; the trace-derived ones require a resolved trace
 | @BT@body@BT@ | dyn | response body parsed as JSON (bound only when referenced) |
 | @BT@bodyText@BT@ | string | raw response body |
 | @BT@answer@BT@ | string | extracted answer text |
-| @BT@tokens@BT@ | int | total tokens across the trace |
-| @BT@cost@BT@ | double | total cost in USD, via the pricing table |
+| @BT@tokens@BT@ | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error |
+| @BT@cost@BT@ | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as @BT@tokens@BT@ |
 | @BT@latencyMs@BT@ | int | wall-clock envelope in milliseconds |
 | @BT@errors@BT@ | int | number of ERROR-status spans |
 | @BT@tools@BT@ | list(string) | tool-call names, in call order |
