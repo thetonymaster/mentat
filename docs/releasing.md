@@ -1,0 +1,77 @@
+# Releasing Mentat
+
+Pushing a `vMAJOR.MINOR.PATCH` tag publishes a GitHub release with `mentat` and
+`mentatctl` for Linux and macOS (amd64 and arm64).
+
+## Cut a release
+
+You need [Task](https://taskfile.dev) and [Cocogitto](https://docs.cocogitto.io)
+(`brew install go-task cocogitto`).
+
+1. On an up-to-date `main`, see which version comes next:
+
+   ```bash
+   task version
+   ```
+
+2. Bump. This moves the `Unreleased` notes in `CHANGELOG.md` under the new version,
+   commits that as `chore(version): vX.Y.Z`, and tags the commit:
+
+   ```bash
+   task release
+   ```
+
+3. Publish by pushing the commit and the tag together. `task release` prints the exact
+   command:
+
+   ```bash
+   git push --atomic origin main v0.1.0
+   ```
+
+For a pre-release, run `task release -- --pre rc.1`. It publishes the `Unreleased` notes
+and leaves them in place for the final version.
+
+## How the version is calculated
+
+Cocogitto reads the Conventional Commits since the last tag:
+
+| Commits since the last tag | Bump |
+| --- | --- |
+| a breaking change (`feat!:`) | minor while on v0, major from v1 |
+| `feat:` | minor |
+| `fix:` | patch |
+| only `docs:`, `chore:`, `test:`, ... | none |
+
+A commit that does not follow the convention is ignored, so a squash-merged PR needs a
+conventional title to count.
+
+## What the pipeline does
+
+`.github/workflows/release.yml` stops at the first failure, before anything is published:
+
+1. **preflight**: the tagged commit is on `main`, and the changelog has notes for the tag.
+2. **ci**: the whole of `ci.yml`, including e2e.
+3. **publish**: GoReleaser builds the archives and `checksums.txt` and creates the
+   release, then the archives get a build-provenance attestation.
+
+Overlapping releases are safe. If two people run `task release` at once, the second
+`git push --atomic` is rejected whole; delete that local tag, reset to `origin/main` and
+run it again. Two runs for one tag publish one after the other, and the second fails
+because the files already exist. Different tags publish independently.
+
+## If it fails
+
+- **Before publish:** nothing was released. Re-run a flaky job. If the fix needs a
+  commit, use the next patch version: the Go module proxy may already have cached the
+  tag, and moving it would give users a checksum mismatch.
+- **At the attestation step:** the release is already public, only the attestation is
+  missing. Re-run from the Actions page only after deleting the release; its assets
+  already exist and the upload would be rejected.
+
+## Check it
+
+```bash
+task release-snapshot                                      # build the archives into dist/, publish nothing
+gh attestation verify <archive> --repo thetonymaster/mentat  # verify a download
+go version -m mentat                                       # the version a binary was built from
+```

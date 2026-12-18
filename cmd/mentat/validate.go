@@ -177,7 +177,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 		//
 		// Guarded by the step-argument row in seedDefectCorpus: deleting this line
 		// reddens TestValidateCollectsAllFindings. Verified by mutation, because
-		// `make ci` exempts cmd/* from the coverage gate and would not have noticed.
+		// `task ci` exempts cmd/* from the coverage gate and would not have noticed.
 		Arguments: steps.BuiltinStepArguments(),
 	}.Paths(paths)
 	// Config/expectations findings gathered before the walk are folded in and

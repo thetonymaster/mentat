@@ -1,0 +1,10 @@
+# Cocogitto calculates the version from Conventional Commits: fix -> patch,
+# feat -> minor, breaking -> major (minor while the module is v0). See docs/releasing.md.
+tag_prefix = "v"
+branch_whitelist = ["main"]
+ignore_merge_commits = true
+
+# CHANGELOG.md is written by hand; the hook only moves Unreleased under the new version.
+disable_changelog = true
+pre_bump_hooks = ["scripts/promote-changelog.sh {{version}}"]
+post_bump_hooks = ["echo 'Publish with: git push --atomic origin main {{version_tag}}'"]

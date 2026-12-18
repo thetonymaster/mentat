@@ -6,7 +6,7 @@ user_invocable: true
 
 # Mentat Trace Viewer
 
-Query traces from the local Tempo started by `make harness-up` (the `deploy/`
+Query traces from the local Tempo started by `task harness-up` (the `deploy/`
 stack, query API on `http://localhost:3200`). Driven by `traces.py` in this
 directory — stdlib-only. Built for Mentat's correlation model: a run is tagged
 with `test.run.id` and may span **several** traces (multi-turn / sub-agent), so

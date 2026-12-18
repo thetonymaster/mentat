@@ -41,7 +41,7 @@ type PollConfig struct {
 // three things to check. The unstable-at-deadline error omits it — that trace
 // exists, so it is a stability problem, not a "where is it" problem. The
 // alignment of items (2)/(3) under item (1) is deliberate (readable in stderr).
-const zeroSpanChecklist = "\n\tchecklist: (1) is the collector/Tempo up? (deploy: make harness-up)" +
+const zeroSpanChecklist = "\n\tchecklist: (1) is the collector/Tempo up? (deploy: task harness-up)" +
 	"\n\t           (2) does the SUT export OTLP to the endpoint above?" +
 	"\n\t           (3) were OTEL_RESOURCE_ATTRIBUTES applied? (run with -vv to see injected env)"
 

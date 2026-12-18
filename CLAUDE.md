@@ -89,7 +89,7 @@ from Tempo, and run **comparators** that assert how it behaved and what it produ
   The L3 meta-test (drive bad scenarios, assert Mentat fails) is mandatory — a test
   framework must prove it goes red on bad behaviour.
 - **Hermetic by default:** unit tests use the in-memory (`store.NewInMemStore`) or `file` store + gomock; no
-  network. Live-Tempo tests are `//go:build e2e` and need `make harness-up`. New e2e
+  network. Live-Tempo tests are `//go:build e2e` and need `task harness-up`. New e2e
   scenarios exec the prebuilt `mentatBin` (built once in `e2e/main_test.go`'s
   `TestMain`), **not** `go run ./cmd/mentat`, and call `t.Parallel()` (top + each
   `t.Run`) so the suite overlaps the per-scenario trace-ingestion waits.
@@ -170,7 +170,7 @@ retrospectives there.
 - Rehearse each new guard with a mutation: confirm the edit landed, confirm the mutated tree
   builds, then watch that guard go red. A build failure and a real red look the same in
   `go test`'s package line.
-- `make ci` does not compile the e2e lane. After changing step registration or stdout, also
+- `task ci` does not compile the e2e lane. After changing step registration or stdout, also
   run `go test -tags e2e ./e2e/` with the harness up.
 
 `specs/` holds the design record of each shipped feature (requirements, decisions, research,

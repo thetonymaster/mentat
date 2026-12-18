@@ -34,7 +34,7 @@ Normandy's own bridge, `Normandy.Telemetry.OpenTelemetry` (2.6 or later), makes 
 - Each run starts its own BEAM and exports spans over OTLP HTTP as they end.
 
 ## Verification
-Run from this directory. `make ci` does not reach this project.
+Run from this directory. `task ci` does not reach this project.
 - Unit tests: `mix deps.get && mix test`. No network or key needed after the fetch.
 - Start the harness: `docker compose -f ../../deploy/docker-compose.yml up -d tempo collector`
 - `./verify.sh`: scripted models. The healthy one must pass and each misbehaving one must fail its scenario for the named reason. Free and repeatable.

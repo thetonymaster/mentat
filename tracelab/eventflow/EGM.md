@@ -82,7 +82,7 @@ Known weaknesses, accepted for a lab target:
 
 ## Verification
 Run from this directory:
-- Unit tests: `go test -race ./...`. The root `go test ./...` and `make ci` do not reach this module.
+- Unit tests: `go test -race ./...`. The root `go test ./...` and `task ci` do not reach this module.
 - Start the stack: `docker compose up -d --build --wait`, then wait for Tempo, which has no healthcheck: `until curl -fsS localhost:3210/ready; do sleep 1; done`. Stop it: `docker compose down -v`.
 - Scenarios: `go build -C ../.. -o bin/mentat ./cmd/mentat && ../../bin/mentat run -concurrency 8 features/orders.feature`
 - Defect matrix, about 3 minutes: `./verify.sh`

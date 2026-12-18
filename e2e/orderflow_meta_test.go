@@ -13,7 +13,7 @@ import (
 // TestOrderflowBadScenariosAreCaught proves Mentat goes red over the http/baggage
 // microservice path. Each feature drives a scenario that violates exactly one
 // happy-path assertion, so the corresponding comparator must trip and mentat must
-// exit non-zero. Requires: make harness-up.
+// exit non-zero. Requires: task harness-up.
 func TestOrderflowBadScenariosAreCaught(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

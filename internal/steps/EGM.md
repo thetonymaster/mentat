@@ -76,4 +76,4 @@ Static checks:
 
 - Run: `go test ./internal/steps/...`
 - After editing `stepDefs`, run `go generate ./...` to refresh `docs/steps.md`, then `go test ./...`.
-- The end-to-end output goldens are behind the `e2e` build tag, so also run `go test -tags e2e ./e2e/...` after changing registration. It needs the local Tempo stack (`make harness-up`).
+- The end-to-end output goldens are behind the `e2e` build tag, so also run `go test -tags e2e ./e2e/...` after changing registration. It needs the local Tempo stack (`task harness-up`).

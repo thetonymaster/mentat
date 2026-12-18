@@ -140,7 +140,7 @@ introduces a new assertion, add both:
   `reason` is a substring of the failure message `Compare` emits. This is an
   `//go:build e2e` test — see the `new-e2e-scenario` skill for the exec/parallel rules.
 
-This step is **infra-gated**: `//go:build e2e` needs `make harness-up` (live Tempo),
+This step is **infra-gated**: `//go:build e2e` needs `task harness-up` (live Tempo),
 so it can't be closed hermetically in the same pass as the unit-tested comparator.
 If the harness isn't available, land the comparator + unit tests + step wiring, and
 track the meta-test as an explicit follow-up rather than claiming done.

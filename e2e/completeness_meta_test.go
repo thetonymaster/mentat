@@ -24,7 +24,7 @@ import (
 // release/nightly lane sets 20 to machine-enforce SC-001's threshold). Every
 // iteration must exit non-zero AND name delete_record; zero green outcomes are
 // tolerated. A set-but-unparsable or < 1 value fails the test loudly rather than
-// silently defaulting past bad input (Constitution IV). Requires: make harness-up.
+// silently defaulting past bad input (Constitution IV). Requires: task harness-up.
 func TestMetaLateFlushNeverGreen(t *testing.T) {
 	t.Parallel()
 
