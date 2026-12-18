@@ -11,8 +11,8 @@ defmodule TriagebotTest do
 
   setup do
     :otel_simple_processor.set_exporter(:otel_exporter_pid, self())
-    Triagebot.Otel.attach()
-    on_exit(&Triagebot.Otel.detach/0)
+    :ok = Normandy.Telemetry.OpenTelemetry.attach()
+    on_exit(&Normandy.Telemetry.OpenTelemetry.detach/0)
   end
 
   defp run(script, prompt \\ "checkout is failing") do
@@ -40,8 +40,8 @@ defmodule TriagebotTest do
     end
   end
 
-  defp op(spans, op), do: Enum.filter(spans, &(&1.attrs[:"gen_ai.operation.name"] == op))
-  defp tools(spans), do: spans |> op("execute_tool") |> Enum.map(& &1.attrs[:"gen_ai.tool.name"])
+  defp op(spans, op), do: Enum.filter(spans, &(&1.attrs["gen_ai.operation.name"] == op))
+  defp tools(spans), do: spans |> op("execute_tool") |> Enum.map(& &1.attrs["gen_ai.tool.name"])
 
   test "a run is one invoke_agent root with its chat and tool spans beneath it" do
     {answer, spans} = run("healthy")
@@ -55,10 +55,10 @@ defmodule TriagebotTest do
 
   test "tool spans carry the arguments and the result the model saw" do
     {_answer, spans} = run("healthy")
-    logs = Enum.find(spans, &(&1.attrs[:"gen_ai.tool.name"] == "search_logs"))
+    logs = Enum.find(spans, &(&1.attrs["gen_ai.tool.name"] == "search_logs"))
 
-    assert Jason.decode!(logs.attrs[:"gen_ai.tool.call.arguments"]) == %{"service" => "checkout"}
-    assert logs.attrs[:"gen_ai.tool.call.result"] =~ "DiscountCalculator"
+    assert Jason.decode!(logs.attrs["gen_ai.tool.call.arguments"]) == %{"service" => "checkout"}
+    assert logs.attrs["gen_ai.tool.call.result"] =~ "DiscountCalculator"
   end
 
   test "each LLM call's tokens are counted once across the trace" do
@@ -66,12 +66,23 @@ defmodule TriagebotTest do
 
     total =
       for s <- spans,
-          k <- [:"gen_ai.usage.input_tokens", :"gen_ai.usage.output_tokens"],
+          k <- ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"],
           reduce: 0,
           do: (sum -> sum + Map.get(s.attrs, k, 0))
 
     # The healthy script makes two calls of 1000 input and 100 output tokens.
     assert total == 2200
+  end
+
+  test "a provider request span keeps its attributes but not its tokens" do
+    # Scripted models make no provider request, so this fires the event Normandy fires.
+    meta = %{model: "claude-opus-5-5", request_kind: :initial}
+    stop = Map.merge(meta, %{response_id: "msg_1", input_tokens: 1000, output_tokens: 100})
+    :telemetry.span([:normandy, :llm, :request], meta, fn -> {:ok, stop} end)
+
+    assert [%{name: "chat claude-opus-5-5 request", attrs: attrs}] = spans()
+    assert attrs["gen_ai.response.id"] == "msg_1"
+    refute Enum.any?(Map.keys(attrs), &String.starts_with?(&1, "gen_ai.usage."))
   end
 
   test "a failed LLM call still records the tokens it billed, once" do
@@ -86,11 +97,11 @@ defmodule TriagebotTest do
 
     assert [%{attrs: chat, status: status}] = op(spans, "chat")
     assert elem(status, 1) == :error
-    assert chat[:"gen_ai.usage.input_tokens"] == 700
-    assert chat[:"gen_ai.usage.output_tokens"] == 50
+    assert chat["gen_ai.usage.input_tokens"] == 700
+    assert chat["gen_ai.usage.output_tokens"] == 50
 
     assert [%{attrs: run}] = op(spans, "invoke_agent")
-    refute Map.has_key?(run, :"gen_ai.usage.input_tokens")
+    refute Map.has_key?(run, "gen_ai.usage.input_tokens")
   end
 
   test "a failing tool marks its span as an error" do
@@ -98,7 +109,7 @@ defmodule TriagebotTest do
 
     assert %{status: status, attrs: attrs} = spans |> op("execute_tool") |> List.last()
     assert elem(status, 1) == :error
-    assert attrs[:"gen_ai.tool.call.result"] =~ "unknown service"
+    assert attrs["gen_ai.tool.call.result"] =~ "unknown service"
   end
 
   test "an unknown script is an error that names the known ones" do

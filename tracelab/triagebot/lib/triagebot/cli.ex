@@ -12,7 +12,7 @@ defmodule Triagebot.CLI do
   end
 
   defp triage(prompt) do
-    Triagebot.Otel.attach()
+    :ok = Normandy.Telemetry.OpenTelemetry.attach()
 
     case Triagebot.run(prompt, Triagebot.client!()) do
       {:ok, answer} -> IO.puts(answer)

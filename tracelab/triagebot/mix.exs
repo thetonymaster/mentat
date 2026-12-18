@@ -14,7 +14,7 @@ defmodule Triagebot.MixProject do
 
   defp deps do
     [
-      {:normandy, "~> 2.5"},
+      {:normandy, "~> 2.6"},
       {:telemetry, "~> 1.3"},
       {:opentelemetry_exporter, "~> 1.8"},
       {:opentelemetry, "~> 1.5"},
