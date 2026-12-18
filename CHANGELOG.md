@@ -102,6 +102,28 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Changed
 
+- **Tokens and cost repeated on nested spans are counted once.** Mentat added
+  `gen_ai.usage.*` over every span, so instrumentation that puts one call's usage on the
+  agent run, the call and the provider request was counted three times. Measured with
+  Normandy 2.6.0's OpenTelemetry bridge: a call of 994 input and 48 output tokens came out
+  as 2982 and 144.
+
+  When a span and the spans below it both carry a count, the span's value must now equal
+  the sum below it, with or without nested `invoke_agent` spans, and only the spans below
+  are counted. Emitted `gen_ai.usage.cost_usd` follows the same rule, and an outer emitted
+  cost replaces the derived cost of the calls it covers instead of adding to it. Budget
+  steps, `tokens` and `cost` in CEL, the report and `mentatctl` all share it.
+
+  **This changes existing assertions.** Totals drop for traces that repeat usage, so a
+  budget tuned to the inflated number is now loose. A trace whose nested usage does not
+  match, which used to produce a sum, is now an error naming the span and both totals.
+  That includes Normandy runs with a context summary or a failed call that was billed,
+  because the run total leaves those out. `invoke_agent` spans nested in each other follow
+  the same rule: equal usage counts once, different usage with no calls to explain it is an
+  error. Totals are unchanged when no span with usage sits under another, as with a single
+  `invoke_agent` total, sibling calls and several roots. A token sum that overflows `int` is
+  now an error too.
+
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**
   It previously deferred only when a built-in *and* a contributed phrase both matched;
   two built-ins, or two contributed phrases, were resolved by registration **position**
