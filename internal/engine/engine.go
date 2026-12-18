@@ -121,12 +121,24 @@ func completenessContract(t config.Target) core.CompletenessContract {
 // (request-scoped, non-strict), rendered by reporters verbatim on pass AND fail.
 const qualifierBounded = "trace-completeness: bounded by ingestion window (settle %s); spans exported later are not observed"
 
-// boundedQualifier returns the completeness qualifier for a contract when — and only
-// when — the contract is bounded: request-scoped (Kind=="request") AND non-strict
+// qualifierLedger is the ledger-mode completeness qualifier, attached under the same
+// rules as qualifierBounded (completeness-sensitive, unpinned) to every ledger-mode
+// target.
+const qualifierLedger = "trace-completeness: message ledger closed (every routed message processed); spans outside the ledger are bounded by the stability gate only"
+
+// boundedQualifier returns the completeness qualifier for a contract, if any. Ledger
+// mode always carries the ledger qualifier. Otherwise a qualifier applies when — and
+// only when — the contract is bounded: request-scoped (Kind=="request") AND non-strict
 // (Mode != "strict"). Spawned contracts settle to a complete forest and strict
 // contracts assert exact completeness, so neither carries the caveat (FR-009). The
 // bool is false when no qualifier applies.
 func boundedQualifier(c core.CompletenessContract) (string, bool) {
+	// Ledger mode has no settle window to name: it proves every routed message was
+	// processed, not that spans outside the ledger all arrived — on any adapter kind,
+	// since the consumers are other processes than a spawned SUT.
+	if c.Mode == "ledger" {
+		return qualifierLedger, true
+	}
 	if c.Kind == "request" && c.Mode != "strict" {
 		return fmt.Sprintf(qualifierBounded, c.Settle), true
 	}
@@ -163,7 +175,8 @@ func (e *Engine) Compare(ctx context.Context, target, name string, ev core.Evide
 // comparator over evs/exp and attaches the same bounded-contract qualifier when the
 // aggregate assertion is completeness-sensitive. The CEL-aggregate step ("the runs
 // satisfy") is completeness-sensitive, so this is where a bounded run's aggregate
-// verdict gains its caveat.
+// verdict gains its caveat. In ledger mode the qualifier is withheld when any sample
+// is Failed: that sample's ledger was never shown closed.
 func (e *Engine) Aggregate(ctx context.Context, target, name string, evs []core.Evidence, exp core.Expectation, sensitive bool) (core.Verdict, error) {
 	c, ok := e.AggregateComparator(name)
 	if !ok {
@@ -175,7 +188,11 @@ func (e *Engine) Aggregate(ctx context.Context, target, name string, evs []core.
 	}
 	// Known-complete (pinned) evidence is exact, not bounded — no qualifier (see Compare).
 	if sensitive && e.pinned == "" {
-		if q, ok := boundedQualifier(completenessContract(e.cfg.Targets[target])); ok {
+		contract := completenessContract(e.cfg.Targets[target])
+		// The ledger qualifier claims every sample's ledger closed; a Failed sample's
+		// resolution did not conclude, so the claim would be false for the set.
+		ledgerUnproven := contract.Mode == "ledger" && slices.ContainsFunc(evs, func(ev core.Evidence) bool { return ev.Failed })
+		if q, ok := boundedQualifier(contract); ok && !ledgerUnproven {
 			v.Qualifiers = append(v.Qualifiers, q)
 		}
 	}

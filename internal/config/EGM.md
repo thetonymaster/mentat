@@ -39,7 +39,8 @@ Defines the configuration model, decodes it from YAML, and applies defaults and 
 - **`judge.votes` must be odd**, and more than one vote requires a temperature above 0.
 - **`judge.max_cost_usd` is a stop threshold for a suite's judge spend, not a hard cap.** Zero means no limit. The root package's `Run` adds up spend as each scenario finishes. Once the total passes the limit, it stops new judge calls and returns an error, so the final total can exceed the limit.
 - **Numbers are range-checked.** `max_concurrency` must not be negative. `judge.temperature`, `judge.max_cost_usd` and the `pricing` rates must be finite and not negative. A `pricing` model name must not be blank.
-- **Modes are closed sets.** `completeness.mode` is `settle` or `strict`; `extract.mode` is `whole`, `marker` or `pattern`. Any other non-empty value is an error.
+- **Modes are closed sets.** `completeness.mode` is `settle`, `strict` or `ledger`; `extract.mode` is `whole`, `marker` or `pattern`. Any other non-empty value is an error.
+- **Ledger mode takes no settle window.** A `settle` value, or a non-zero `Settle` in code, alongside `mode: ledger` is an error, and no kind-default is applied.
 - **Adapter names are not validated here.** `engine.Build` checks them against the registered drivers.
 - `store: file` requires a non-blank `storePath`; the `http` adapter requires `http.url` and `http.method`.
 

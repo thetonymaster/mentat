@@ -39,7 +39,7 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 - **The run budget covers waiting for a slot, driving and resolving together.**
 - **`Drive` and `DriveN` report failures differently.** `Drive` returns an error. `DriveN` and `DriveNInput` record a driver or resolve failure as `Evidence` with `Failed` set and continue, so check each `Evidence`. They return an error for `n < 1`, for an unknown target, for a resolve failure on a pinned engine, or when the context is found cancelled before a run starts or after a parallel batch.
 - **`PinRun` must be called before any concurrent use.** A pinned engine never runs the target, returns evidence without driver `Output`, and rejects `n > 1`.
-- **The engine, not the comparator, adds completeness qualifiers.** `Compare` and `Aggregate` add one when the assertion is marked sensitive, the target uses `http`, its mode is not `strict`, and the engine is not pinned.
+- **The engine, not the comparator, adds completeness qualifiers.** `Compare` and `Aggregate` add one when the assertion is marked sensitive and the engine is not pinned, and either the target uses `ledger` mode (the ledger qualifier, on any adapter, and only when no sample of an aggregate failed to resolve) or it uses `http` in `settle` mode (the ingestion-window qualifier).
 - **`OTEL_EXPORTER_OTLP_ENDPOINT` is passed to the target only when configured**, so an empty setting does not override the ambient value.
 
 ## Side Effects

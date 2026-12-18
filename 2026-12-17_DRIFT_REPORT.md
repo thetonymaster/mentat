@@ -198,3 +198,22 @@ No drift detected
 ## tracelab/researchbot/cmd/researchbot/EGM.md
 
 - [medium] Lines 9 and 13 omit that an unreachable collector still exits 0 with the answer printed, so exit 0 does not prove the spans were delivered.
+
+---
+
+# EGM drift report, 2026-12-17 (eventflow)
+
+Compares the new `tracelab/eventflow/EGM.md` and the updated `tracelab/EGM.md` with the uncommitted `tracelab/eventflow/` code. A fresh-context reviewer compared them; each finding was then checked against the code. Severity as above.
+
+**Status: resolved on 2026-12-17, uncommitted.** All four findings were fixed in `tracelab/eventflow/EGM.md`; no code changed. The entries below are kept as first reported.
+
+## tracelab/eventflow/EGM.md
+
+- [medium] The invariant "span names, attributes and kinds are the test contract" does not list them, so a maintainer cannot tell what a rename breaks. The feature file and `verify.sh` depend on `publish`/`process`/`retry`/`dead_letter <event>` (with `messaging.redelivered`, `messaging.attempt`, `event.type`, `order.id`), `stock.reserve` (`stock.outcome`), `stock.release`, `card.charge` (`charge.outcome`), `charge.duplicate_ignored`, `shipment.create`, `customer.notify` (`notify.template`), `order.status_changed` (`order.status`) and the baggage keys `test.run.id`, `test.scenario` (`bus.go:115,177-236`, `inventory.go:41-67`, `payment.go:41,75-85`, `fulfilment.go:22-45`, `api.go:99-100`, `telemetry.go:17`).
+- [low] `POST /orders` is described as "202 with `orderId`". The body also has `"status": "pending"`, which `@happy` asserts (`api.go:65`, `features/orders.feature:15`). A body that is not JSON also gets 400 (`api.go:50-52`).
+- [low] The verification steps run `mentat run` right after `docker compose up --wait`. Tempo and the collector have no healthcheck (`compose.yaml:31-40`), so `--wait` does not cover them, and a failed Tempo query ends resolution with an error (`internal/correlate/correlate.go:183`). `verify.sh` polls `localhost:3210/ready` first (`verify.sh:43`); the manual steps do not.
+- [low] `./verify.sh` is listed without its requirements: docker, go, jq and curl (`verify.sh:6`).
+
+## tracelab/EGM.md
+
+No drift detected

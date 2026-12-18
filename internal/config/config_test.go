@@ -1332,7 +1332,7 @@ func TestLoadCompletenessMode(t *testing.T) {
 			name:     "unknown mode is a hard error naming target and value",
 			yaml:     "targets:\n  a:\n    adapter: shell\n    command: [\"true\"]\n    completeness: { mode: eventual }\n",
 			wantErr:  true,
-			errExact: `target "a": completeness.mode must be "settle" or "strict", got "eventual"`,
+			errExact: `target "a": completeness.mode must be "settle", "strict" or "ledger", got "eventual"`,
 		},
 	}
 	for _, tt := range tests {
@@ -1350,6 +1350,90 @@ func TestLoadCompletenessMode(t *testing.T) {
 			}
 			if got := cfg.Targets["a"].Completeness.Mode; got != tt.wantMode {
 				t.Fatalf("Completeness.Mode = %q, want %q", got, tt.wantMode)
+			}
+		})
+	}
+}
+
+// TestLoadCompletenessLedger pins completeness mode "ledger": it is accepted on any
+// adapter, carries NO settle window (no kind-default is applied — time never decides a
+// ledger conclusion), and any settle value written alongside it, raw or resolved,
+// zero or not, is a hard load error naming the target and the value.
+func TestLoadCompletenessLedger(t *testing.T) {
+	t.Parallel()
+	const shell = "targets:\n  a:\n    adapter: shell\n    command: [\"true\"]\n    completeness: "
+	const http = "targets:\n  a:\n    adapter: http\n    http: { url: \"http://x\", method: POST }\n    completeness: "
+	tests := []struct {
+		name     string
+		yaml     string
+		errExact string
+	}{
+		{name: "shell ledger has no settle window", yaml: shell + "{ mode: ledger }\n"},
+		{name: "http ledger has no settle window (no 5s default)", yaml: http + "{ mode: ledger }\n"},
+		{
+			name:     "ledger with a settle value is refused",
+			yaml:     http + "{ mode: ledger, settle: 5s }\n",
+			errExact: `target "a": completeness.settle "5s" is not allowed with mode "ledger" (ledger mode concludes on the closed ledger, not a window); remove settle`,
+		},
+		{
+			name:     "ledger with an explicit zero settle is refused too",
+			yaml:     shell + "{ mode: ledger, settle: 0s }\n",
+			errExact: `target "a": completeness.settle "0s" is not allowed with mode "ledger" (ledger mode concludes on the closed ledger, not a window); remove settle`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := Load([]byte(tt.yaml))
+			if tt.errExact != "" {
+				if err == nil || err.Error() != tt.errExact {
+					t.Fatalf("error = %v, want exactly %q", err, tt.errExact)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			got := cfg.Targets["a"].Completeness
+			if got.Mode != "ledger" || got.Settle != 0 {
+				t.Fatalf("Completeness = %+v, want mode ledger with zero settle", got)
+			}
+		})
+	}
+}
+
+// TestResolveCompletenessLedgerCodePath pins the code-path half: a resolved Settle
+// written in code alongside mode "ledger" is refused, and an already-resolved ledger
+// block resolves again unchanged (idempotency).
+func TestResolveCompletenessLedgerCodePath(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		in       Completeness
+		errExact string
+	}{
+		{name: "resolved ledger block is idempotent", in: Completeness{Mode: "ledger"}},
+		{
+			name:     "resolved settle alongside ledger is refused",
+			in:       Completeness{Mode: "ledger", Settle: 2 * time.Second},
+			errExact: `target "a": Completeness.Settle 2s is not allowed with mode "ledger" (ledger mode concludes on the closed ledger, not a window); remove it`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveCompleteness("a", "http", tt.in)
+			if tt.errExact != "" {
+				if err == nil || err.Error() != tt.errExact {
+					t.Fatalf("error = %v, want exactly %q", err, tt.errExact)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveCompleteness: %v", err)
+			}
+			if got != tt.in {
+				t.Fatalf("resolveCompleteness = %+v, want unchanged %+v", got, tt.in)
 			}
 		})
 	}

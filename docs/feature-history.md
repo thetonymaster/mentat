@@ -411,5 +411,30 @@ tree must also build.
   package-level `sync.Once` cache, which 012 deleted for breaking engine isolation and which
   `TestContributedPhrasesAreScopedToTheirEngine` guards in both construction orders.
 
+- **016 — message ledger completeness.** Implemented on branch `016-message-ledger`,
+  numbered after 015 so the roadmap is not renumbered again. Design and evidence:
+  `specs/016-message-ledger/spec.md`.
+
+  The question was how to know an event-driven run is finished. Four approaches were
+  built and measured on `tracelab/eventflow` before one was chosen, and the measurements
+  overturned two of them. A `receive` span at message pickup caught a slow consumer, but
+  under the parallel suite the late message was still waiting in the consumer's queue
+  and had no span at all, so the false green came back in 3 of 4 runs. A pending-work
+  gate over those spans failed the same way. A broker-wide "queues are empty" check
+  cannot work in parallel: other runs keep the queues busy and it cannot say whose
+  message is pending. What worked is making the broker report, per message, which
+  destinations owe work, into the run's own trace.
+
+  Two lessons worth keeping. **Anything the application emits about itself cannot
+  catch a misrouting**, because the defect that misroutes the message also misreports
+  it: the obligations have to come from the broker. And **every "drop it if nothing
+  reads it" rule is a fallback**: the first witness dropped queues with no consumer at
+  routing time, which would erase a restarting consumer's work and pass the run. The
+  witness now drops only declared sinks; an absent consumer leaves the ledger open and
+  the run fails loudly.
+
+  Before changing the ledger, read the contract; the rule must keep reading span
+  attributes only, so the correlator stays free of any broker dependency.
+
 - **015 — CLI/`mentatctl` UX.** Renumbered from 013 to 014 on 2026-09-11, then from 014 to
   015 the same day by the entry above.

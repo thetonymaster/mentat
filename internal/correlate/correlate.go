@@ -159,6 +159,12 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 	// resolution byte-identical to the prior string-argument behaviour. Strict-mode
 	// sentinel handling lands later (008 T022).
 	runID := req.RunID
+	// Ledger mode (obligation ledger) replaces the settle window entirely: time never
+	// decides its conclusion. A ledger contract carrying a window is contradictory —
+	// config.Resolve refuses it, so this guards code-path callers only.
+	if req.Contract.Mode == "ledger" && req.Contract.Settle != 0 {
+		return nil, fmt.Errorf("correlate: run %q: ledger mode has no settle window, got settle %v", runID, req.Contract.Settle)
+	}
 	start := time.Now()
 	deadline := start.Add(c.poll.Timeout)
 	c.logger.InfoContext(ctx, "resolve.start", "run_id", runID, "store_endpoint", c.endpoint, "query", traceQLByRunID(runID))
@@ -172,6 +178,11 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 	// in the unstable-at-deadline error, so store-side byte churn is diagnosable
 	// as such rather than mistaken for a growing trace.
 	churnResets, churnSpanCount := 0, 0
+	// Ledger mode: how long after Resolve entry the ledger was last observed to
+	// close (it reopens if a later round adds an obligation); -1 while open.
+	// Named in the deadline error when the ledger closed but the trace never
+	// stabilised, so the message says what the run was — and was not — waiting on.
+	ledgerClosedAfter := time.Duration(-1)
 
 	for {
 		round++
@@ -293,7 +304,29 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 		// change the payload bytes, reset the 002 gate, and are therefore included in
 		// the returned forest. (Strict mode — the test.span.count sentinel — is a
 		// later task, 008 T022; it is not handled here.)
-		if stabilityMet && time.Since(start) >= req.Contract.Settle {
+		// Ledger mode: the run's obligation ledger must ALSO be closed (rules (a)-(e)
+		// on ledgerOpen: every publish routed, every routed queue processed, every
+		// receive processed, every consumed message covered by a route, every process
+		// under its receive). Settle mode
+		// never computes it, so open stays nil and the condition below is unchanged.
+		// A ledger span missing the attributes the ledger rule reads is a structural
+		// violation, not an open item: attributes are fixed at export, so waiting
+		// cannot repair it, and ignoring it would let an un-instrumented SUT conclude
+		// on the stability gate alone. Hard-error immediately.
+		var open []string
+		if req.Contract.Mode == "ledger" {
+			if bad := ledgerContractViolations(m); len(bad) > 0 {
+				return nil, fmt.Errorf("correlate: run %q: ledger mode: %d span(s) break the ledger span contract: %s", runID, len(bad), ledgerOpenSummary(bad))
+			}
+			open = ledgerOpen(m)
+			switch {
+			case len(open) > 0:
+				ledgerClosedAfter = -1
+			case ledgerClosedAfter < 0:
+				ledgerClosedAfter = time.Since(start)
+			}
+		}
+		if stabilityMet && time.Since(start) >= req.Contract.Settle && len(open) == 0 {
 			// The returned forests were decoded from exactly the bytes the
 			// stable observations hashed — no re-fetch, no re-decode.
 			c.logger.InfoContext(ctx, "resolve.done", "run_id", runID, "spans", len(m.Spans), "roots", len(m.Roots), "rounds", round, "elapsed", time.Since(start))
@@ -304,6 +337,12 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 		if time.Now().After(deadline) {
 			if count == 0 {
 				return nil, fmt.Errorf("correlate: no trace for run %q within %v (0 spans seen)%s%s", runID, c.poll.Timeout, c.storeQueryLines(runID), zeroSpanChecklist)
+			}
+			// Ledger mode with obligations still open: name them (capped) and their
+			// count. A closed-but-unstable ledger skips the settle branch (ledger mode
+			// carries Settle == 0) and gets the ledger wording of the 002 error below.
+			if len(open) > 0 {
+				return nil, fmt.Errorf("correlate: run %q: ledger open within %v: %d open item(s): %s (spans seen: %d)%s", runID, c.poll.Timeout, len(open), ledgerOpenSummary(open), count, c.storeQueryLines(runID))
 			}
 			// Settle mode with a non-zero window (008 FR-013): the completeness
 			// barrier — not the bare 002 gate — is what remained unmet, so name the
@@ -326,6 +365,11 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 			// (invariant §4 — no silent fallbacks). Resets caused by byte churn at a
 			// constant span count are named explicitly (Clarifications 2026-07-11).
 			msg := fmt.Sprintf("correlate: run %q unstable at deadline: %d spans, %d/%d stable iterations within %v", runID, count, stable, c.poll.StableFor, c.poll.Timeout)
+			if req.Contract.Mode == "ledger" {
+				// The ledger is closed here (open items returned above): name that, and
+				// when, so the 002 wording does not hide that the run waited on it.
+				msg = fmt.Sprintf("correlate: run %q: ledger closed after %v; trace still changing at the deadline: %d spans, %d/%d stable iterations within %v", runID, ledgerClosedAfter.Round(time.Millisecond), count, stable, c.poll.StableFor, c.poll.Timeout)
+			}
 			if churnResets > 0 {
 				msg += fmt.Sprintf("; payload hash changed %d times with span count constant at %d", churnResets, churnSpanCount)
 			}

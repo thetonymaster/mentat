@@ -1,0 +1,17 @@
+tempo: { endpoint: "http://localhost:3210" }
+poll: { interval: "200ms", stableFor: 3, timeout: "60s" }
+targets:
+  eventflow:
+    adapter: http
+    max_concurrency: 8
+    http:
+      url: "http://localhost:8090/orders"
+      method: POST
+      headers:
+        Content-Type: application/json
+    # POST /orders answers 202 long before the order is finished. Ledger mode judges
+    # the run only once every message the broker routed for it has been processed:
+    # the witness service reports the routing, the consumers' process spans settle it.
+    # No time window decides a pass; the poll timeout only turns an open ledger into
+    # an error. It must outlast the slowest legitimate flow, backlogs included.
+    completeness: { mode: ledger }

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +51,10 @@ func qualifierEngine(t *testing.T, cmp core.Comparator) *Engine {
 			// adapter kind — including the request-scoped "web-strict".
 			"web-strict": {Adapter: "http", HTTP: qualifierHTTP, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "strict", Settle: 5 * time.Second}},
 			"cli-strict": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "strict", Settle: 2 * time.Second}},
+			// Ledger-mode counterparts: no settle window, so neither may carry the
+			// ingestion-window text; both carry the ledger qualifier instead.
+			"web-ledger": {Adapter: "http", HTTP: qualifierHTTP, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "ledger"}},
+			"cli-ledger": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: config.Completeness{Mode: "ledger"}},
 		},
 	}
 	ctrl := gomock.NewController(t)
@@ -219,5 +224,70 @@ func TestAggregateUnknownComparator(t *testing.T) {
 	eng := qualifierEngine(t, stubVerdictComparator{})
 	if _, err := eng.Aggregate(context.Background(), "web", "nope", nil, nil, true); err == nil {
 		t.Fatal("expected an error for an unknown aggregate comparator, got nil")
+	}
+}
+
+// wantLedgerQualifier is the ledger-mode completeness qualifier: ledger mode proves
+// every routed message was processed, but not that spans outside the ledger (e.g. a
+// handler's downstream HTTP call exported late by another service) all arrived, and
+// it has no settle window to name.
+const wantLedgerQualifier = "trace-completeness: message ledger closed (every routed message processed); spans outside the ledger are bounded by the stability gate only"
+
+// TestCompareLedgerQualifier pins the ledger-mode qualifier: a completeness-sensitive
+// verdict on a ledger-mode target carries the ledger qualifier (never the settle
+// window text) on request-scoped AND spawned targets, on pass and fail; a
+// non-sensitive verdict carries none.
+func TestCompareLedgerQualifier(t *testing.T) {
+	tests := []struct {
+		name      string
+		target    string
+		verdict   core.Verdict
+		sensitive bool
+		pinned    bool // engine pinned to a saved run (known-complete evidence)
+		aggregate bool // drive Aggregate (CEL over runs) instead of Compare
+		oneFailed bool // Aggregate: the second sample failed resolution (Failed, no trace)
+		want      []string
+	}{
+		// A Failed sample's ledger never closed (resolution failed), so claiming
+		// "message ledger closed" over the sample set would be false.
+		{name: "aggregate_ledger_failed_sample_no_qualifier", target: "web-ledger", sensitive: true, aggregate: true, oneFailed: true},
+		// The bounded (settle) qualifier names the window, not a closure: unchanged.
+		{name: "aggregate_settle_failed_sample_keeps_qualifier", target: "web", sensitive: true, aggregate: true, oneFailed: true, want: []string{wantQualifier5s}},
+		{name: "request_scoped_ledger_pass", target: "web-ledger", verdict: core.Verdict{Pass: true}, sensitive: true, want: []string{wantLedgerQualifier}},
+		{name: "request_scoped_ledger_fail", target: "web-ledger", verdict: core.Verdict{Reasons: []string{"nope"}}, sensitive: true, want: []string{wantLedgerQualifier}},
+		{name: "spawned_ledger_pass", target: "cli-ledger", verdict: core.Verdict{Pass: true}, sensitive: true, want: []string{wantLedgerQualifier}},
+		{name: "ledger_non_sensitive_no_qualifier", target: "web-ledger", verdict: core.Verdict{Pass: true}, sensitive: false},
+		// Known-complete (pinned) evidence is exact: no qualifier, ledger mode included.
+		{name: "pinned_ledger_no_qualifier", target: "web-ledger", verdict: core.Verdict{Pass: true}, sensitive: true, pinned: true},
+		{name: "aggregate_ledger_sensitive", target: "web-ledger", sensitive: true, aggregate: true, want: []string{wantLedgerQualifier}},
+		{name: "aggregate_spawned_ledger_sensitive", target: "cli-ledger", sensitive: true, aggregate: true, want: []string{wantLedgerQualifier}},
+		{name: "aggregate_pinned_ledger_no_qualifier", target: "web-ledger", sensitive: true, aggregate: true, pinned: true},
+	}
+	tr := &trace.Trace{Spans: []*trace.Span{{Name: "root"}}, Roots: []*trace.Span{{Name: "root"}}}
+	evs := []core.Evidence{{RunID: "r1", Trace: tr}, {RunID: "r2", Trace: tr}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			eng := qualifierEngine(t, stubVerdictComparator{v: tt.verdict})
+			if tt.pinned {
+				eng.PinRun("saved-run")
+			}
+			var v core.Verdict
+			var err error
+			if tt.aggregate {
+				samples := evs
+				if tt.oneFailed {
+					samples = []core.Evidence{evs[0], {RunID: "r2", Failed: true, FailureKind: "resolve", FailureMsg: "ledger open within 100ms"}}
+				}
+				v, err = eng.Aggregate(context.Background(), tt.target, "aggregate-cel", samples, comparator.AggregateCELExpectation{Expr: "count(r, r.failed) == 0"}, tt.sensitive)
+			} else {
+				v, err = eng.Compare(context.Background(), tt.target, "stub-verdict", core.Evidence{}, nil, tt.sensitive)
+			}
+			if err != nil {
+				t.Fatalf("compare: %v", err)
+			}
+			if !slices.Equal(v.Qualifiers, tt.want) {
+				t.Fatalf("Qualifiers = %q, want %q", v.Qualifiers, tt.want)
+			}
+		})
 	}
 }

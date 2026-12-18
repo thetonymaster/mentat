@@ -322,7 +322,9 @@ type CompletenessContract struct {
 	Kind string
 	// Mode is the completeness discipline: "settle" (default — conclude once the
 	// settle window has elapsed and the feature-002 stability gate is satisfied) or
-	// "strict" (conclude on an in-trace test.span.count sentinel).
+	// "strict" (conclude on an in-trace test.span.count sentinel) or "ledger"
+	// (conclude once the run's messaging obligation ledger is closed and the 002
+	// stability gate holds; Settle is always 0).
 	Mode string
 	// Settle is the minimum observation period, measured from drive-return, before a
 	// settle-mode resolution may conclude. Kind-defaulted at config load (2s spawned /
