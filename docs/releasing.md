@@ -55,9 +55,19 @@ conventional title to count.
    release, then the archives get a build-provenance attestation.
 
 Overlapping releases are safe. If two people run `task release` at once, the second
-`git push --atomic` is rejected whole; delete that local tag, reset to `origin/main` and
-run it again. Two runs for one tag publish one after the other, and the second fails
-because the files already exist. Different tags publish independently.
+`git push --atomic` is rejected whole. Two runs for one tag publish one after the other,
+and the second fails because the files already exist. Different tags publish
+independently.
+
+If your push was rejected, discard the local bump and look at what the other release left
+to publish. The reset also drops any other unpushed work on `main`.
+
+```bash
+git tag -d v0.1.0 && git fetch origin && git reset --hard origin/main
+task version
+```
+
+Run `task release` again only if `task version` prints a new version.
 
 ## If it fails
 
