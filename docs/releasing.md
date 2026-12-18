@@ -61,9 +61,10 @@ independently.
 
 If your push was rejected, discard the local bump and look at what the other release left
 to publish. The reset also drops any other unpushed work on `main`.
+Replace `<tag>` with the one `task release` printed, such as `v0.1.0` or `v0.1.0-rc.1`.
 
 ```bash
-git tag -d v0.1.0 && git fetch origin && git reset --hard origin/main
+git tag -d <tag> && git fetch origin && git reset --hard origin/main
 task version
 ```
 
