@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -191,6 +192,28 @@ func TestLedgerOutcome(t *testing.T) {
 			t.Parallel()
 			if got := ledgerOutcome(tt.disp, tt.settleErr); got != tt.want {
 				t.Errorf("ledgerOutcome(%v, %v) = %q, want %q", tt.disp, tt.settleErr, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFailureDisposition(t *testing.T) {
+	t.Parallel()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name string
+		ctx  context.Context
+		want Disposition
+	}{
+		{"a failure while running is poison", context.Background(), DeadLetter},
+		{"a failure during shutdown goes back to the queue", cancelled, Requeue},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := failureDisposition(tt.ctx); got != tt.want {
+				t.Errorf("failureDisposition = %v, want %v", got, tt.want)
 			}
 		})
 	}

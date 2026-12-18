@@ -145,19 +145,32 @@ func TestLedgerOpen(t *testing.T) {
 		{
 			// Gate-review reproducer: rule (c) needs a PROCESS child carrying the same
 			// message id and destination as its receive, not just any PROCESS child.
+			// Routes cover every consumed pair so rule (d) stays silent; the (m6, a)
+			// route obligation is genuinely open too (rule b).
 			name: "process child for another message and queue leaves the receive open",
-			tr:   forest(recv("c6", "", "m6", "a"), proc("x6", "c6", "OTHER", "b")),
-			want: []string{`receive span c6 "receive order.created" (message m6, queue "a") has no process child`},
+			tr: forest(route("r6", "", "m6", "a"), route("rO", "", "OTHER", "b"),
+				recv("c6", "", "m6", "a"), proc("x6", "c6", "OTHER", "b")),
+			want: []string{
+				`message m6 routed to "a" has no process span`,
+				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+			},
 		},
 		{
 			name: "process child for the same message on another queue leaves the receive open",
-			tr:   forest(recv("c6", "", "m6", "a"), proc("x6", "c6", "m6", "b")),
-			want: []string{`receive span c6 "receive order.created" (message m6, queue "a") has no process child`},
+			tr:   forest(route("r6", "", "m6", "a,b"), recv("c6", "", "m6", "a"), proc("x6", "c6", "m6", "b")),
+			want: []string{
+				`message m6 routed to "a" has no process span`,
+				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+			},
 		},
 		{
 			name: "process child for another message on the same queue leaves the receive open",
-			tr:   forest(recv("c6", "", "m6", "a"), proc("x6", "c6", "OTHER", "a")),
-			want: []string{`receive span c6 "receive order.created" (message m6, queue "a") has no process child`},
+			tr: forest(route("r6", "", "m6", "a"), route("rO", "", "OTHER", "a"),
+				recv("c6", "", "m6", "a"), proc("x6", "c6", "OTHER", "a")),
+			want: []string{
+				`message m6 routed to "a" has no process span`,
+				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+			},
 		},
 		{
 			name: "empty routed list is closed",
@@ -198,8 +211,43 @@ func TestLedgerOpen(t *testing.T) {
 			name: "producer-kind receive span without a process child is open",
 			tr: forest(&trace.Span{ID: "c1", Name: "receive order.created", Kind: trace.KindProducer,
 				Attrs: map[string]string{ledgerOpTypeKey: "receive", ledgerMessageIDKey: "m1", ledgerDestinationKey: "shipping"}},
-				route("r1", "c1", "m1", "")),
-			want: []string{`receive span c1 "receive order.created" (message m1, queue "shipping") has no process child`},
+				route("r1", "c1", "m1", "shipping")),
+			want: []string{
+				`receive span c1 "receive order.created" (message m1, queue "shipping") has no process child`,
+				`message m1 routed to "shipping" has no process span`,
+			},
+		},
+		{
+			// Review reproducer: the witness and the publisher export independently, so
+			// the consumer side can arrive before the PUBLISH and ROUTE. With no route
+			// yet, nothing else is open, and the ledger must not close.
+			name: "receive and requeued process with no route yet is open",
+			tr: forest(recv("c1", "", "m1", "shipping"), procOutcome("x1", "c1", "m1", "shipping", "requeued"),
+				recv("c2", "", "m1", "shipping")),
+			want: []string{
+				`message m1 consumed from "shipping" has no route listing that destination`,
+				`receive span c2 "receive order.created" (message m1, queue "shipping") has no process child`,
+			},
+		},
+		{
+			name: "receive and done process with no route yet is open",
+			tr:   forest(recv("c1", "", "m1", "shipping"), proc("x1", "c1", "m1", "shipping")),
+			want: []string{`message m1 consumed from "shipping" has no route listing that destination`},
+		},
+		{
+			name: "receive and done process close once the route listing the queue arrives",
+			tr:   forest(recv("c1", "", "m1", "shipping"), proc("x1", "c1", "m1", "shipping"), route("r1", "", "m1", "shipping")),
+		},
+		{
+			name: "route not listing the consumed queue leaves it open",
+			tr: forest(recv("c1", "", "m1", "shipping"), proc("x1", "c1", "m1", "shipping"),
+				route("r1", "", "m1", "billing"), recv("c2", "", "m1", "billing"), proc("x2", "c2", "m1", "billing")),
+			want: []string{`message m1 consumed from "shipping" has no route listing that destination`},
+		},
+		{
+			name: "process span alone with no route is open",
+			tr:   forest(proc("x1", "elsewhere", "m1", "shipping")),
+			want: []string{`message m1 consumed from "shipping" has no route listing that destination`},
 		},
 		{
 			name: "no messaging spans at all is closed",

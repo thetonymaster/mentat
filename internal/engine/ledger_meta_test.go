@@ -45,8 +45,14 @@ func TestLedgerModeFailsAnOpenRun(t *testing.T) {
 		name         string
 		completeness config.Completeness
 		outcomes     []string
+		tr           *trace.Trace // overrides ledgerForest(outcomes...) when set
 		wantErr      string
 	}{
+		// The witness and publisher export independently: a forest holding only the
+		// consumer side (receive + done process, no publish or route yet) must not close.
+		{name: "ledger mode, consumer side before its route: resolution fails", completeness: config.Completeness{Mode: "ledger"},
+			tr:      &trace.Trace{Spans: ledgerForest("done").Spans[2:]},
+			wantErr: `ledger open within 100ms: 1 open item(s): message m1 consumed from "shipping" has no route listing that destination`},
 		{name: "ledger mode, open ledger: resolution fails", completeness: config.Completeness{Mode: "ledger"},
 			wantErr: `ledger open within 100ms: 2 open item(s): message m1 routed to "shipping" has no process span`},
 		{name: "ledger mode, closed ledger: resolves", completeness: config.Completeness{Mode: "ledger"}, outcomes: []string{"done"}},
@@ -67,7 +73,11 @@ func TestLedgerModeFailsAnOpenRun(t *testing.T) {
 					"sut": {Adapter: "shell", Command: []string{"true"}, MaxConcurrency: 1, Completeness: tt.completeness},
 				},
 			}
-			st := store.NewInMemStore(map[string]*trace.Trace{"run-L": ledgerForest(tt.outcomes...)})
+			tr := tt.tr
+			if tr == nil {
+				tr = ledgerForest(tt.outcomes...)
+			}
+			st := store.NewInMemStore(map[string]*trace.Trace{"run-L": tr})
 			cor := correlate.New(func() string { return "run-L" }, correlate.PollConfig{Interval: time.Millisecond, StableFor: 2, Timeout: 100 * time.Millisecond})
 			eng, err := Build(mustResolve(t, cfg), st, cor)
 			if err != nil {

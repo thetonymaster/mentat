@@ -193,12 +193,22 @@ func (b *Bus) process(ctx context.Context, d amqp.Delivery, h Handler) error {
 	}
 	if err != nil {
 		slog.Error("handler failed", "queue", b.queue, "type", d.Type, "err", err)
-		disp = DeadLetter
+		disp = failureDisposition(ctx)
 	}
 	settleErr := b.settle(ctx, d, m, disp)
 	span.SetAttributes(attribute.String(attrOutcome, ledgerOutcome(disp, settleErr)))
 	endSpan(span, errors.Join(err, settleErr))
 	return settleErr
+}
+
+// failureDisposition settles a delivery whose handler failed. During shutdown the
+// failure is the cancelled context, not the message, so it goes back to the queue;
+// otherwise it is poison and is dead-lettered.
+func failureDisposition(ctx context.Context) Disposition {
+	if ctx.Err() != nil {
+		return Requeue
+	}
+	return DeadLetter
 }
 
 // ledgerOutcome says whether this delivery left the queue ("done") or will be

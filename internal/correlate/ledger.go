@@ -39,7 +39,12 @@ const ledgerOpenItemCap = 10
 //	   produce several; that is fine). A "requeued" PROCESS put the message back on
 //	   the queue (e.g. Nack with requeue) and discharges nothing;
 //	c. every RECEIVE span has a PROCESS child carrying the same message id and
-//	   messaging.destination.name, whatever its outcome.
+//	   messaging.destination.name, whatever its outcome;
+//	d. every RECEIVE and PROCESS span's (message id, messaging.destination.name) is
+//	   listed by a ROUTE span with that message id. The witness and the publisher
+//	   export independently, so the consumer side can arrive first; without (d) a
+//	   forest holding only a receive and its "requeued" process would close while the
+//	   message is still queued. One open item per (message id, destination).
 //
 // A ROUTE span is any span carrying the test.ledger.consumers key (only the broker
 // witness emits it). A ROUTE whose PUBLISH is absent from this run is
@@ -48,6 +53,7 @@ const ledgerOpenItemCap = 10
 // obligations here (Resolve has already refused them).
 func ledgerOpen(m *trace.Trace) []string {
 	routed := map[string]bool{}       // message ids with a ROUTE span
+	routedTo := map[[2]string]bool{}  // (message id, queue) listed by some ROUTE span
 	processed := map[[2]string]bool{} // (message id, queue) with a "done" PROCESS span
 	requeued := map[[2]string]bool{}  // (message id, queue) with a "requeued" PROCESS span
 	// (parent span id, message id, queue) of every PROCESS span: rule (c) needs a
@@ -56,6 +62,9 @@ func ledgerOpen(m *trace.Trace) []string {
 	for _, s := range m.Spans {
 		if _, ok := s.Attrs[ledgerConsumersKey]; ok && s.Attrs[ledgerMessageIDKey] != "" {
 			routed[s.Attrs[ledgerMessageIDKey]] = true
+			for _, q := range routedQueues(s) {
+				routedTo[[2]string{s.Attrs[ledgerMessageIDKey], q}] = true
+			}
 		}
 		if s.Attrs[ledgerOpTypeKey] == "process" {
 			msg, q := s.Attrs[ledgerMessageIDKey], s.Attrs[ledgerDestinationKey]
@@ -69,9 +78,16 @@ func ledgerOpen(m *trace.Trace) []string {
 	}
 
 	var open []string
+	unrouted := map[[2]string]bool{} // (message id, queue) already reported by rule (d)
 	for _, s := range m.Spans {
 		// ledgerContractViolations has refused any span holding more than one role.
 		msg := s.Attrs[ledgerMessageIDKey]
+		if op := s.Attrs[ledgerOpTypeKey]; op == "receive" || op == "process" {
+			if key := [2]string{msg, s.Attrs[ledgerDestinationKey]}; !routedTo[key] && !unrouted[key] {
+				unrouted[key] = true
+				open = append(open, fmt.Sprintf("message %s consumed from %q has no route listing that destination", msg, key[1]))
+			}
+		}
 		if s.Kind == trace.KindProducer && msg != "" && !routed[msg] {
 			open = append(open, fmt.Sprintf("message %s (publish span %s %q) has no route span", msg, s.ID, s.Name))
 		}

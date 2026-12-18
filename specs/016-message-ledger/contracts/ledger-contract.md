@@ -31,7 +31,12 @@ Over the merged forest of one run, the ledger is **closed** when:
    `test.ledger.outcome = done` (a `requeued` PROCESS does not settle it: the message
    is still owed; redelivery may add more PROCESS spans, which is fine);
 3. every RECEIVE has a PROCESS child with the same `messaging.message.id` and
-   `messaging.destination.name`.
+   `messaging.destination.name`;
+4. every RECEIVE and PROCESS is covered by a ROUTE with the same
+   `messaging.message.id` whose `test.ledger.consumers` lists its destination. The
+   witness and the consumer export independently, so consumer spans can arrive
+   first; without this rule a requeued delivery seen before its route would close
+   the ledger with nothing owed.
 
 A run with no messaging spans has an empty, closed ledger: it concludes on the
 stability gate alone.

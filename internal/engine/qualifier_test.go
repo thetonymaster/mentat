@@ -245,8 +245,14 @@ func TestCompareLedgerQualifier(t *testing.T) {
 		sensitive bool
 		pinned    bool // engine pinned to a saved run (known-complete evidence)
 		aggregate bool // drive Aggregate (CEL over runs) instead of Compare
+		oneFailed bool // Aggregate: the second sample failed resolution (Failed, no trace)
 		want      []string
 	}{
+		// A Failed sample's ledger never closed (resolution failed), so claiming
+		// "message ledger closed" over the sample set would be false.
+		{name: "aggregate_ledger_failed_sample_no_qualifier", target: "web-ledger", sensitive: true, aggregate: true, oneFailed: true},
+		// The bounded (settle) qualifier names the window, not a closure: unchanged.
+		{name: "aggregate_settle_failed_sample_keeps_qualifier", target: "web", sensitive: true, aggregate: true, oneFailed: true, want: []string{wantQualifier5s}},
 		{name: "request_scoped_ledger_pass", target: "web-ledger", verdict: core.Verdict{Pass: true}, sensitive: true, want: []string{wantLedgerQualifier}},
 		{name: "request_scoped_ledger_fail", target: "web-ledger", verdict: core.Verdict{Reasons: []string{"nope"}}, sensitive: true, want: []string{wantLedgerQualifier}},
 		{name: "spawned_ledger_pass", target: "cli-ledger", verdict: core.Verdict{Pass: true}, sensitive: true, want: []string{wantLedgerQualifier}},
@@ -268,7 +274,11 @@ func TestCompareLedgerQualifier(t *testing.T) {
 			var v core.Verdict
 			var err error
 			if tt.aggregate {
-				v, err = eng.Aggregate(context.Background(), tt.target, "aggregate-cel", evs, comparator.AggregateCELExpectation{Expr: "count(r, r.failed) == 0"}, tt.sensitive)
+				samples := evs
+				if tt.oneFailed {
+					samples = []core.Evidence{evs[0], {RunID: "r2", Failed: true, FailureKind: "resolve", FailureMsg: "ledger open within 100ms"}}
+				}
+				v, err = eng.Aggregate(context.Background(), tt.target, "aggregate-cel", samples, comparator.AggregateCELExpectation{Expr: "count(r, r.failed) == 0"}, tt.sensitive)
 			} else {
 				v, err = eng.Compare(context.Background(), tt.target, "stub-verdict", core.Evidence{}, nil, tt.sensitive)
 			}

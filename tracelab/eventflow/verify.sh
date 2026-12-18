@@ -10,6 +10,15 @@ cd "$(dirname "$0")"
 
 tmp=$(mktemp -d)
 bad=0
+api_port=${API_PORT:-8090}
+tempo_port=${TEMPO_PORT:-3210}
+
+# The suite must reach the same stack the script deploys, so the config follows the
+# same port overrides.
+cfg="$tmp/mentat.yaml"
+sed -e "s#localhost:8090#localhost:${api_port}#" -e "s#localhost:3210#localhost:${tempo_port}#" mentat.yaml >"$cfg"
+grep -q "localhost:${api_port}/orders" "$cfg" && grep -q "localhost:${tempo_port}\"" "$cfg" ||
+  { echo "verify.sh: could not point $cfg at API port $api_port and Tempo port $tempo_port"; exit 1; }
 
 # deploy BUG: (re)create the services running with that defect.
 deploy() {
@@ -41,9 +50,9 @@ check() { # check LABEL OK DETAIL
 (cd ../.. && go build -o "$tmp/mentat" ./cmd/mentat)
 docker compose build -q >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
 deploy ""
-until curl -fsS "http://localhost:${TEMPO_PORT:-3210}/ready" >/dev/null 2>&1; do sleep 1; done
+until curl -fsS "http://localhost:${tempo_port}/ready" >/dev/null 2>&1; do sleep 1; done
 
-suite -config mentat.yaml
+suite -config "$cfg"
 [[ -z "$(failed_tags)" ]] && ok=yes || ok=no
 check "healthy app passes" "$ok" "$(jq -r '"\(.Passed)/\(.Total) passed"' "$tmp/report.json") $(failed_tags)"
 
@@ -52,7 +61,7 @@ check "healthy app passes" "$ok" "$(jq -r '"\(.Passed)/\(.Total) passed"' "$tmp/
 # its 3s stalls add up and the other scenarios wait out the poll timeout.
 while IFS='|' read -r bug tag want alone; do
   deploy "$bug"
-  if [[ -n "$alone" ]]; then suite -config mentat.yaml -tags "$tag"; else suite -config mentat.yaml; fi
+  if [[ -n "$alone" ]]; then suite -config "$cfg" -tags "$tag"; else suite -config "$cfg"; fi
   got=$(reason "$tag")
   [[ "$got" == *"$want"* ]] && ok=yes || ok=no
   check "$bug" "$ok" "failed: $(failed_tags)"
@@ -73,15 +82,17 @@ CASES
 # broker routed it to shipping, so the run waits until shipping has processed it
 # and fails, idle or behind a backlog. Two earlier orders keep shipping busy ~24s.
 deploy late_ship_unpaid
-suite -config mentat.yaml -tags @declined
+suite -config "$cfg" -tags @declined
 [[ "$(reason @declined)" == *shipping* ]] && ok=yes || ok=no
 check "late_ship_unpaid, idle shipping" "$ok" "caught: $(reason @declined)"
 for _ in 1 2; do
   curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"sku":"widget","quantity":1,"card":"tok_declined"}' "http://localhost:${API_PORT:-8090}/orders" >/dev/null
+    -d '{"sku":"widget","quantity":1,"card":"tok_declined"}' "http://localhost:${api_port}/orders" >/dev/null
 done
-suite -config mentat.yaml -tags @declined
-[[ -n "$(failed_tags)" ]] && ok=yes || ok=no
+suite -config "$cfg" -tags @declined
+# Behind the backlog the run ends either on the assertion or on the poll timeout
+# naming shipping's open item; both name shipping. Any other failure proves nothing.
+[[ "$(reason @declined)" == *shipping* ]] && ok=yes || ok=no
 check "late_ship_unpaid, busy shipping" "$ok" "caught: $(reason @declined)"
 
 exit "$bad"

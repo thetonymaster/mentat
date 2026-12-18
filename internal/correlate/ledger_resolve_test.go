@@ -25,14 +25,22 @@ func closedFlow() *trace.Trace {
 	return forest(pub("p1", "", "m1"), route("r1", "p1", "m1", "shipping"), recv("c1", "p1", "m1", "shipping"), proc("x1", "c1", "m1", "shipping"))
 }
 
-// switchingStore serves `before` until closeAt has elapsed since construction, then
-// `after` (nil after = keep serving before). Payload is the canonical serialization,
-// so the stability gate sees a byte change at the switch.
+// switchingStore serves `before` until closeAt has elapsed since its first Search or
+// Fetch call, then `after` (nil after = keep serving before). The clock starts on
+// first use, not at construction, so it never runs ahead of a clock the test starts
+// before calling Resolve: a min-wait assertion cannot fail on a scheduler pause.
+// Payload is the canonical serialization, so the stability gate sees a byte change
+// at the switch.
 func switchingStore(t *testing.T, before, after *trace.Trace, closeAt time.Duration) core.TraceStore {
 	t.Helper()
 	ctrl := gomock.NewController(t)
-	born := time.Now()
+	var (
+		once sync.Once
+		born time.Time
+	)
+	start := func() { once.Do(func() { born = time.Now() }) }
 	current := func() *trace.Trace {
+		start()
 		if after != nil && time.Since(born) >= closeAt {
 			return after
 		}
@@ -40,6 +48,7 @@ func switchingStore(t *testing.T, before, after *trace.Trace, closeAt time.Durat
 	}
 	st, _ := newCountingStoreFuncs(ctrl,
 		func(context.Context, core.TraceQuery) ([]core.TraceRef, error) {
+			start()
 			return []core.TraceRef{{TraceID: "t1"}}, nil
 		},
 		func(context.Context, string) ([]byte, error) { return canonicalPayload(current()), nil },
@@ -85,6 +94,15 @@ func TestResolveLedgerMode(t *testing.T) {
 		{
 			name:   "waits while open and concludes when the forest closes",
 			before: openFlow(), after: closedFlow(), closeAt: 120 * time.Millisecond,
+			contract: core.CompletenessContract{Kind: "request", Mode: "ledger"},
+			timeout:  3 * time.Second, wantSpans: 4, wantMinWait: 120 * time.Millisecond,
+		},
+		{
+			// The witness and publisher export independently: the consumer side
+			// (receive + done process) is stable before its publish and route arrive.
+			name:   "consumer side first waits for the route and concludes after it arrives",
+			before: forest(recv("c1", "p1", "m1", "shipping"), proc("x1", "c1", "m1", "shipping")), after: closedFlow(),
+			closeAt:  120 * time.Millisecond,
 			contract: core.CompletenessContract{Kind: "request", Mode: "ledger"},
 			timeout:  3 * time.Second, wantSpans: 4, wantMinWait: 120 * time.Millisecond,
 		},
@@ -273,20 +291,29 @@ func TestLedgerOpenSummaryCaps(t *testing.T) {
 	}
 }
 
-// churningStore serves `before` until closeAt, then `after`, and appends the fetch
+// churningStore serves `before` until closeAt has elapsed since its first Search or
+// Fetch call, then `after`, and appends the fetch
 // number to every payload: the bytes change every round at a constant span count,
 // so the 002 stability gate never holds.
 func churningStore(t *testing.T, before, after *trace.Trace, closeAt time.Duration) core.TraceStore {
 	t.Helper()
 	ctrl := gomock.NewController(t)
-	born := time.Now()
+	// The clock starts on first use (see switchingStore), so it never runs ahead of
+	// Resolve's own clock and the wantMinClosed lower bound holds.
+	var (
+		once sync.Once
+		born time.Time
+	)
+	start := func() { once.Do(func() { born = time.Now() }) }
 	var mu sync.Mutex
 	fetches := 0
 	st, _ := newCountingStoreFuncs(ctrl,
 		func(context.Context, core.TraceQuery) ([]core.TraceRef, error) {
+			start()
 			return []core.TraceRef{{TraceID: "t1"}}, nil
 		},
 		func(context.Context, string) ([]byte, error) {
+			start()
 			mu.Lock()
 			defer mu.Unlock()
 			fetches++
@@ -329,7 +356,11 @@ func TestResolveLedgerClosedButUnstable(t *testing.T) {
 			t.Parallel()
 			st := churningStore(t, tt.before, tt.after, tt.closeAt)
 			c := New(func() string { return "run-l" }, PollConfig{Interval: 5 * time.Millisecond, StableFor: 2, Timeout: 150 * time.Millisecond})
+			start := time.Now()
 			_, err := c.Resolve(context.Background(), st, core.ResolveRequest{RunID: "run-l", Contract: core.CompletenessContract{Kind: "request", Mode: "ledger"}})
+			// Resolve checks the timeout after each round, so a slow round can carry it
+			// past 150ms legitimately; bound by the measured call, rounded as rendered.
+			elapsed := time.Since(start).Round(time.Millisecond)
 			if err == nil {
 				t.Fatal("want an unstable-at-deadline error, got a resolved trace")
 			}
@@ -355,8 +386,8 @@ func TestResolveLedgerClosedButUnstable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("closed-after %q is not a duration: %v", mm[1], err)
 			}
-			if d < tt.wantMinClosed || d > 150*time.Millisecond {
-				t.Fatalf("ledger closed after %v, want within [%v, 150ms]", d, tt.wantMinClosed)
+			if d < tt.wantMinClosed || d > elapsed {
+				t.Fatalf("ledger closed after %v, want within [%v, %v (Resolve elapsed)]", d, tt.wantMinClosed, elapsed)
 			}
 		})
 	}
