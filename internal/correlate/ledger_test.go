@@ -140,7 +140,10 @@ func TestLedgerOpen(t *testing.T) {
 				recv("c1", "p1", "m1", "shipping"),
 				proc("x1", "elsewhere", "m1", "shipping"),
 			),
-			want: []string{`receive span c1 "receive order.created" (message m1, queue "shipping") has no process child`},
+			want: []string{
+				`receive span c1 "receive order.created" (message m1, queue "shipping") has no process child`,
+				`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`,
+			},
 		},
 		{
 			// Gate-review reproducer: rule (c) needs a PROCESS child carrying the same
@@ -153,6 +156,7 @@ func TestLedgerOpen(t *testing.T) {
 			want: []string{
 				`message m6 routed to "a" has no process span`,
 				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+				`process span x6 "process order.created" (message OTHER, queue "b") has no receive parent`,
 			},
 		},
 		{
@@ -161,6 +165,7 @@ func TestLedgerOpen(t *testing.T) {
 			want: []string{
 				`message m6 routed to "a" has no process span`,
 				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+				`process span x6 "process order.created" (message m6, queue "b") has no receive parent`,
 			},
 		},
 		{
@@ -170,6 +175,39 @@ func TestLedgerOpen(t *testing.T) {
 			want: []string{
 				`message m6 routed to "a" has no process span`,
 				`receive span c6 "receive order.created" (message m6, queue "a") has no process child`,
+				`process span x6 "process order.created" (message OTHER, queue "a") has no receive parent`,
+			},
+		},
+		{
+			// Rule (e): a PROCESS span needs a RECEIVE parent carrying its message id and
+			// destination; otherwise a route plus a lone "done" process closes green.
+			name: "process with no parent has no receive parent",
+			tr:   forest(pub("p1", "", "m1"), route("r1", "p1", "m1", "shipping"), proc("x1", "", "m1", "shipping")),
+			want: []string{`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`},
+		},
+		{
+			name: "process whose parent is not a receive span has no receive parent",
+			tr:   forest(pub("p1", "", "m1"), route("r1", "p1", "m1", "shipping"), proc("x1", "p1", "m1", "shipping")),
+			want: []string{`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`},
+		},
+		{
+			name: "receive parent for another message does not count",
+			tr: forest(route("r1", "", "m1", "shipping"), route("rO", "", "OTHER", "shipping"),
+				recv("c1", "", "OTHER", "shipping"), proc("x1", "c1", "m1", "shipping")),
+			want: []string{
+				`message OTHER routed to "shipping" has no process span`,
+				`receive span c1 "receive order.created" (message OTHER, queue "shipping") has no process child`,
+				`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`,
+			},
+		},
+		{
+			name: "receive parent on another queue does not count",
+			tr: forest(route("r1", "", "m1", "shipping,billing"),
+				recv("c1", "", "m1", "billing"), proc("x1", "c1", "m1", "shipping")),
+			want: []string{
+				`message m1 routed to "billing" has no process span`,
+				`receive span c1 "receive order.created" (message m1, queue "billing") has no process child`,
+				`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`,
 			},
 		},
 		{
@@ -247,7 +285,10 @@ func TestLedgerOpen(t *testing.T) {
 		{
 			name: "process span alone with no route is open",
 			tr:   forest(proc("x1", "elsewhere", "m1", "shipping")),
-			want: []string{`message m1 consumed from "shipping" has no route listing that destination`},
+			want: []string{
+				`message m1 consumed from "shipping" has no route listing that destination`,
+				`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`,
+			},
 		},
 		{
 			name: "no messaging spans at all is closed",

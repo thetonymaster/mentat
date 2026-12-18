@@ -107,6 +107,25 @@ func TestResolveLedgerMode(t *testing.T) {
 			timeout:  3 * time.Second, wantSpans: 4, wantMinWait: 120 * time.Millisecond,
 		},
 		{
+			// Rule (e) is an open item, not a contract violation: a process exported
+			// before its receive waits for the receive and closes once it arrives.
+			name:   "process before its receive parent waits and concludes after the receive arrives",
+			before: forest(pub("p1", "", "m1"), route("r1", "p1", "m1", "shipping"), proc("x1", "c1", "m1", "shipping")),
+			after:  closedFlow(), closeAt: 120 * time.Millisecond,
+			contract: core.CompletenessContract{Kind: "request", Mode: "ledger"},
+			timeout:  3 * time.Second, wantSpans: 4, wantMinWait: 120 * time.Millisecond,
+		},
+		{
+			name:     "process without a receive parent at the deadline is a hard error naming it",
+			before:   forest(pub("p1", "", "m1"), route("r1", "p1", "m1", "shipping"), proc("x1", "c1", "m1", "shipping")),
+			contract: core.CompletenessContract{Kind: "request", Mode: "ledger"},
+			timeout:  80 * time.Millisecond,
+			wantErr: []string{
+				`correlate: run "run-l": ledger open within 80ms: 1 open item(s): `,
+				`process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`,
+			},
+		},
+		{
 			name:     "open at deadline is a hard error listing the open items",
 			before:   openFlow(),
 			contract: core.CompletenessContract{Kind: "request", Mode: "ledger"},

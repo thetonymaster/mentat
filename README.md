@@ -291,7 +291,7 @@ is [`specs/016-message-ledger/contracts/ledger-contract.md`](specs/016-message-l
   `test.ledger.consumers` lists the destinations that owe work for it. The reference
   witness, for RabbitMQ, is in [`tracelab/eventflow`](tracelab/eventflow/EGM.md).
 - The run concludes when every publish is routed, every listed destination has a
-  `process` span for the message with outcome `done`, every `receive` has its `process`, every consumed message is
+  `process` span for the message with outcome `done`, every `receive` has its `process`, every `process` has its `receive` parent, every consumed message is
   covered by a route listing its destination, and the stability
   gate holds. A messaging span that breaks the span contract (a missing attribute, a
   span holding two roles, a repeated publish id; see the contract) is an immediate

@@ -16,8 +16,9 @@ tempo_port=${TEMPO_PORT:-3210}
 # The suite must reach the same stack the script deploys, so the config follows the
 # same port overrides.
 cfg="$tmp/mentat.yaml"
-sed -e "s#localhost:8090#localhost:${api_port}#" -e "s#localhost:3210#localhost:${tempo_port}#" mentat.yaml >"$cfg"
-grep -q "localhost:${api_port}/orders" "$cfg" && grep -q "localhost:${tempo_port}\"" "$cfg" ||
+sed -e "s#\"http://localhost:8090/orders\"#\"http://localhost:${api_port}/orders\"#" \
+  -e "s#\"http://localhost:3210\"#\"http://localhost:${tempo_port}\"#" mentat.yaml >"$cfg"
+grep -q "\"http://localhost:${api_port}/orders\"" "$cfg" && grep -q "\"http://localhost:${tempo_port}\"" "$cfg" ||
   { echo "verify.sh: could not point $cfg at API port $api_port and Tempo port $tempo_port"; exit 1; }
 
 # deploy BUG: (re)create the services running with that defect.

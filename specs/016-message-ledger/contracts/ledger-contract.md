@@ -36,7 +36,11 @@ Over the merged forest of one run, the ledger is **closed** when:
    `messaging.message.id` whose `test.ledger.consumers` lists its destination. The
    witness and the consumer export independently, so consumer spans can arrive
    first; without this rule a requeued delivery seen before its route would close
-   the ledger with nothing owed.
+   the ledger with nothing owed;
+5. every PROCESS has a RECEIVE parent with the same `messaging.message.id` and
+   `messaging.destination.name`. Without this rule a ROUTE and a lone `done` PROCESS
+   close the ledger with no delivery witnessed. A missing parent is an open item, not
+   a malformed span: a RECEIVE exported in a later poll round closes it.
 
 A run with no messaging spans has an empty, closed ledger: it concludes on the
 stability gate alone.
@@ -67,10 +71,14 @@ stability gate alone.
     route and one process, so the second copy could still be queued when the ledger
     closes. Redelivery repeats an id on RECEIVE and PROCESS spans only, which is legal.
 
-  Rule (c) is keyed on the PROCESS child's message id and destination: a child
-  carrying another id or destination leaves the RECEIVE open.
+  Rule 3 is keyed on the PROCESS child's message id and destination: a child
+  carrying another id or destination leaves the RECEIVE open. Rule 5 is
+  keyed the same way on the RECEIVE parent: a parent carrying another id or
+  destination leaves the PROCESS open.
 - **Ledger open at the poll timeout**: an error listing the open items (first 10, then
-  the count of the rest).
+  the count of the rest). A PROCESS without a matching RECEIVE parent (rule 5) is
+  listed as `process span <id> "<name>" (message <id>, queue "<destination>") has no
+  receive parent`.
 - **Ledger closed but the trace still changing at the timeout**: an error saying when
   the ledger closed and the stability progress.
 - **No spans at all**: the same not-found error as every other mode.

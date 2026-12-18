@@ -44,7 +44,10 @@ const ledgerOpenItemCap = 10
 //	   listed by a ROUTE span with that message id. The witness and the publisher
 //	   export independently, so the consumer side can arrive first; without (d) a
 //	   forest holding only a receive and its "requeued" process would close while the
-//	   message is still queued. One open item per (message id, destination).
+//	   message is still queued. One open item per (message id, destination);
+//	e. every PROCESS span has a RECEIVE parent carrying the same message id and
+//	   messaging.destination.name. Without (e) a route plus a lone "done" process
+//	   closes with no delivery witnessed. A receive exported in a later round closes it.
 //
 // A ROUTE span is any span carrying the test.ledger.consumers key (only the broker
 // witness emits it). A ROUTE whose PUBLISH is absent from this run is
@@ -59,7 +62,13 @@ func ledgerOpen(m *trace.Trace) []string {
 	// (parent span id, message id, queue) of every PROCESS span: rule (c) needs a
 	// child carrying its receive's message id and destination, not any child.
 	processChild := map[[3]string]bool{}
+	// (span id, message id, queue) of every RECEIVE span: rule (e) needs a parent
+	// carrying its process's message id and destination, not any parent.
+	receiveParent := map[[3]string]bool{}
 	for _, s := range m.Spans {
+		if s.Attrs[ledgerOpTypeKey] == "receive" {
+			receiveParent[[3]string{s.ID, s.Attrs[ledgerMessageIDKey], s.Attrs[ledgerDestinationKey]}] = true
+		}
 		if _, ok := s.Attrs[ledgerConsumersKey]; ok && s.Attrs[ledgerMessageIDKey] != "" {
 			routed[s.Attrs[ledgerMessageIDKey]] = true
 			for _, q := range routedQueues(s) {
@@ -104,6 +113,9 @@ func ledgerOpen(m *trace.Trace) []string {
 		}
 		if s.Attrs[ledgerOpTypeKey] == "receive" && !processChild[[3]string{s.ID, msg, s.Attrs[ledgerDestinationKey]}] {
 			open = append(open, fmt.Sprintf("receive span %s %q (message %s, queue %q) has no process child", s.ID, s.Name, msg, s.Attrs[ledgerDestinationKey]))
+		}
+		if dest := s.Attrs[ledgerDestinationKey]; s.Attrs[ledgerOpTypeKey] == "process" && !receiveParent[[3]string{s.ParentID, msg, dest}] {
+			open = append(open, fmt.Sprintf("process span %s %q (message %s, queue %q) has no receive parent", s.ID, s.Name, msg, dest))
 		}
 	}
 	return open

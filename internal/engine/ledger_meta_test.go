@@ -53,6 +53,14 @@ func TestLedgerModeFailsAnOpenRun(t *testing.T) {
 		{name: "ledger mode, consumer side before its route: resolution fails", completeness: config.Completeness{Mode: "ledger"},
 			tr:      &trace.Trace{Spans: ledgerForest("done").Spans[2:]},
 			wantErr: `ledger open within 100ms: 1 open item(s): message m1 consumed from "shipping" has no route listing that destination`},
+		// Rule (e): a "done" process with no receive parent must not close the ledger,
+		// although route and process alone satisfy rules (a)-(d).
+		{name: "ledger mode, process without a receive parent: resolution fails", completeness: config.Completeness{Mode: "ledger"},
+			tr: func() *trace.Trace {
+				s := ledgerForest("done").Spans
+				return &trace.Trace{Roots: []*trace.Span{s[0]}, Spans: []*trace.Span{s[0], s[1], s[3]}}
+			}(),
+			wantErr: `ledger open within 100ms: 1 open item(s): process span x1 "process order.created" (message m1, queue "shipping") has no receive parent`},
 		{name: "ledger mode, open ledger: resolution fails", completeness: config.Completeness{Mode: "ledger"},
 			wantErr: `ledger open within 100ms: 2 open item(s): message m1 routed to "shipping" has no process span`},
 		{name: "ledger mode, closed ledger: resolves", completeness: config.Completeness{Mode: "ledger"}, outcomes: []string{"done"}},

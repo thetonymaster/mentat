@@ -304,8 +304,10 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 		// change the payload bytes, reset the 002 gate, and are therefore included in
 		// the returned forest. (Strict mode — the test.span.count sentinel — is a
 		// later task, 008 T022; it is not handled here.)
-		// Ledger mode: the run's obligation ledger must ALSO be closed (every publish
-		// routed, every routed queue processed, every receive processed). Settle mode
+		// Ledger mode: the run's obligation ledger must ALSO be closed (rules (a)-(e)
+		// on ledgerOpen: every publish routed, every routed queue processed, every
+		// receive processed, every consumed message covered by a route, every process
+		// under its receive). Settle mode
 		// never computes it, so open stays nil and the condition below is unchanged.
 		// A ledger span missing the attributes the ledger rule reads is a structural
 		// violation, not an open item: attributes are fixed at export, so waiting
