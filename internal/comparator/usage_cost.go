@@ -13,6 +13,7 @@ import (
 // tokens counted on a span, to be priced.
 type costItem struct {
 	span    int
+	keys    tokenKeySet // token keys that tie this amount to a span above it
 	emitted bool
 	cost    float64    // when emitted
 	tokens  spanTokens // when not
@@ -105,12 +106,13 @@ func (f costFold) fold(i int) ([]costItem, error) {
 				i, f.t.Spans[i].Name, it.span, f.t.Spans[it.span].Name, genai.CostUSD)
 		}
 	}
-	return append(below, costItem{span: i, tokens: f.tokens.counted[i]}), nil
+	return append(below, costItem{span: i, keys: f.tokens.raw[i].keys(), tokens: f.tokens.counted[i]}), nil
 }
 
 // foldEmitted combines span i's emitted cost with the items below it.
 func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem, error) {
-	self := costItem{span: i, emitted: true, cost: cost}
+	keys := f.tokens.raw[i].keys()
+	self := costItem{span: i, keys: keys, emitted: true, cost: cost}
 	if len(below) == 0 {
 		return []costItem{self}, nil
 	}
@@ -130,6 +132,14 @@ func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem
 	}
 	if allEmitted {
 		if sameCost(cost, all) || sameCost(cost, own) {
+			// This span restates the amounts below, so its tokens stand for them too.
+			// With a nested agent below, its tokens may or may not include the agent's,
+			// so they tie nothing and an outer cost that needs the tie is an error.
+			if len(nested) == 0 {
+				for j := range below {
+					below[j].keys = below[j].keys.union(keys)
+				}
+			}
 			return below, nil
 		}
 		return nil, fmt.Errorf("budgets: span[%d] (%q) %s=%v does not match the spans below it: they total %v, or %v without nested agents; cannot tell repeated cost from extra cost",
@@ -145,7 +155,7 @@ func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem
 		if !coversAll && it.nested {
 			continue // left out of this cost, and kept
 		}
-		if !f.tokens.sharesKey(i, it.span) {
+		if !it.keys.intersects(keys) {
 			return nil, fmt.Errorf("budgets: span[%d] (%q) %s=%v: cannot tell whether this cost covers span[%d] (%q), which reports no token count to match",
 				i, name, genai.CostUSD, cost, it.span, f.t.Spans[it.span].Name)
 		}
@@ -156,7 +166,9 @@ func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem
 	}
 	replaced, rest := all, []costItem(nil)
 	if coversAll {
-		self.mixed = len(nested) > 0
+		for _, it := range below {
+			self.mixed = self.mixed || it.nested || it.mixed
+		}
 	} else {
 		replaced, rest = own, nested
 	}

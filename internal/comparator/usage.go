@@ -177,15 +177,17 @@ func (u tokenUsage) covers(i int) (all, own bool) {
 	return shared && all, shared && own
 }
 
-// sharesKey reports whether spans i and j report a token count under the same key.
-// Without one, a match on i's tokens says nothing about j.
-func (u tokenUsage) sharesKey(i, j int) bool {
-	for k := range tokenKeys {
-		if u.raw[i][k].present && u.raw[j][k].present {
-			return true
-		}
-	}
-	return false
+// tokenKeySet says which of tokenKeys are reported.
+type tokenKeySet [2]bool
+
+func (s spanTokens) keys() tokenKeySet { return tokenKeySet{s[inKey].present, s[outKey].present} }
+
+func (a tokenKeySet) union(b tokenKeySet) tokenKeySet {
+	return tokenKeySet{a[inKey] || b[inKey], a[outKey] || b[outKey]}
+}
+
+func (a tokenKeySet) intersects(b tokenKeySet) bool {
+	return a[inKey] && b[inKey] || a[outKey] && b[outKey]
 }
 
 // addCounts adds two non-negative counts; ok is false when the sum overflows int.

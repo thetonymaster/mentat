@@ -368,6 +368,44 @@ func TestNestedCost(t *testing.T) {
 			pricing: pricing, want: 1.1,
 		},
 		{
+			name: "an amount that replaced a mixed one still includes the nested agent",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("130", "0"), cost("0.8")...)...),
+				usageSpan("b", "run", toolOp, with(toks("160", "0"), cost("0.7")...)...),
+				usageSpan("a", "b", toolOp, with(toks("150", "0"), cost("0.6")...)...),
+				usageSpan("chat1", "a", chatOp, with(toks("100", "0"), m...)...),
+				usageSpan("sub", "a", agentOp, with(toks("50", "0"), m...)...),
+				usageSpan("chat2", "b", chatOp, with(toks("10", "0"), m...)...),
+				usageSpan("chat3", "run", chatOp, with(toks("20", "0"), m...)...),
+			),
+			pricing: pricing,
+			errSubs: []string{`span[0] ("run")`, `span[1] ("b")`, "nested agent"},
+		},
+		{
+			name: "a cost without tokens is covered through the span that restates it",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("120", "0"), cost("0.7")...)...),
+				usageSpan("chat", "run", chatOp, with(toks("100", "0"), cost("0.4")...)...),
+				usageSpan("request", "chat", chatOp, cost("0.4")...),
+				usageSpan("chat2", "run", chatOp, with(toks("20", "0"), m...)...),
+			),
+			pricing: pricing, want: 0.7,
+		},
+		{
+			// step's tokens may include sub's, so run may already pay for sub.
+			name: "a restated cost that spans a nested agent is not coverage",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("120", "0"), cost("0.7")...)...),
+				usageSpan("step", "run", toolOp, with(toks("100", "0"), cost("0.5")...)...),
+				usageSpan("request", "step", chatOp, cost("0.4")...),
+				usageSpan("sub", "step", agentOp, cost("0.1")...),
+				usageSpan("chat2", "run", chatOp, with(toks("20", "0"), m...)...),
+				usageSpan("sub2", "run", agentOp, with(toks("50", "0"), m...)...),
+			),
+			pricing: pricing,
+			errSubs: []string{`span[0] ("run")`, `span[2] ("request")`},
+		},
+		{
 			name: "outer emitted cost covers a call by the one key it reports",
 			tr: usageTrace(
 				usageSpan("run", "", agentOp, genai.InTokens, "100", genai.CostUSD, "0.5"),
