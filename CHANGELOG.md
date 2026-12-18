@@ -118,8 +118,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   budget tuned to the inflated number is now loose. A trace whose nested usage does not
   match, which used to produce a sum, is now an error naming the span and both totals.
   That includes Normandy runs with a context summary or a failed call that was billed,
-  because the run total leaves those out. Traces with usage only on `invoke_agent`,
-  sibling calls and several roots are unchanged.
+  because the run total leaves those out. `invoke_agent` spans nested in each other follow
+  the same rule: equal usage counts once, different usage with no calls to explain it is an
+  error. Totals are unchanged when no span with usage sits under another, as with a single
+  `invoke_agent` total, sibling calls and several roots. A token sum that overflows `int` is
+  now an error too.
 
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**
   It previously deferred only when a built-in *and* a contributed phrase both matched;

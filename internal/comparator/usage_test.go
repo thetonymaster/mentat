@@ -3,6 +3,7 @@ package comparator
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,6 +28,9 @@ func with(base []string, extra ...string) []string {
 }
 
 func usageTrace(spans ...*trace.Span) *trace.Trace { return &trace.Trace{Spans: spans} }
+
+// maxInt is the largest count an int holds, as an attribute value.
+var maxInt = strconv.Itoa(math.MaxInt)
 
 const (
 	agentOp = genai.OpInvokeAgent
@@ -172,6 +176,32 @@ func TestNestedTokens(t *testing.T) {
 			errSubs: []string{`"x"`, "more than one span"},
 		},
 		{
+			name: "a sum below a span that overflows int is an error",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, genai.InTokens, "0"),
+				usageSpan("chat1", "run", chatOp, genai.InTokens, maxInt),
+				usageSpan("chat2", "run", chatOp, genai.InTokens, maxInt),
+				usageSpan("chat3", "run", chatOp, genai.InTokens, "2"),
+			),
+			errSubs: []string{`span[0] ("run")`, genai.InTokens, "overflows"},
+		},
+		{
+			name: "a sum over roots that overflows int is an error",
+			tr: usageTrace(
+				usageSpan("run1", "", agentOp, genai.InTokens, maxInt),
+				usageSpan("run2", "", agentOp, genai.InTokens, "1"),
+			),
+			errSubs: []string{genai.InTokens, "overflows"},
+		},
+		{
+			name: "the largest int is a valid count",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, genai.InTokens, maxInt),
+				usageSpan("chat", "run", chatOp, genai.InTokens, maxInt),
+			),
+			wantIn: math.MaxInt,
+		},
+		{
 			name: "parent cycle is an error",
 			tr: usageTrace(
 				usageSpan("a", "b", agentOp, toks("100", "10")...),
@@ -283,6 +313,78 @@ func TestNestedCost(t *testing.T) {
 			errSubs: []string{`span[0] ("run")`, "cannot tell which calls"},
 		},
 		{
+			name: "outer emitted cost does not absorb an emitted sibling without tokens",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks(mtok, "0"), cost("0.5")...)...),
+				usageSpan("chat", "run", chatOp, with(toks(mtok, "0"), m...)...),
+				usageSpan("rerank", "run", chatOp, cost("0.4")...),
+			),
+			pricing: pricing,
+			errSubs: []string{`span[0] ("run")`, `span[2] ("rerank")`},
+		},
+		{
+			name: "outer emitted cost does not absorb a call that reports another key",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, genai.InTokens, mtok, genai.CostUSD, "0.5"),
+				usageSpan("chat1", "run", chatOp, with(m, genai.InTokens, mtok)...),
+				usageSpan("chat2", "run", chatOp, with(m, genai.OutTokens, mtok)...),
+			),
+			pricing: pricing,
+			errSubs: []string{`span[0] ("run")`, `span[2] ("chat2")`},
+		},
+		{
+			name: "outer emitted cost cannot split an amount that includes a nested agent",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("120", "0"), cost("0.7")...)...),
+				usageSpan("step", "run", toolOp, with(toks("150", "0"), cost("0.6")...)...),
+				usageSpan("chat1", "step", chatOp, with(toks("100", "0"), m...)...),
+				usageSpan("sub", "step", agentOp, with(toks("50", "0"), m...)...),
+				usageSpan("chat2", "run", chatOp, with(toks("20", "0"), m...)...),
+			),
+			pricing: pricing,
+			errSubs: []string{`span[0] ("run")`, `span[1] ("step")`, "nested agent"},
+		},
+		{
+			name: "outer emitted cost absorbs an amount that includes a nested agent when it covers both",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("170", "0"), cost("0.7")...)...),
+				usageSpan("step", "run", toolOp, with(toks("150", "0"), cost("0.6")...)...),
+				usageSpan("chat1", "step", chatOp, with(toks("100", "0"), m...)...),
+				usageSpan("sub", "step", agentOp, with(toks("50", "0"), m...)...),
+				usageSpan("chat2", "run", chatOp, with(toks("20", "0"), m...)...),
+			),
+			pricing: pricing, want: 0.7,
+		},
+		{
+			name: "an uncovered sub-agent keeps an amount that includes its own nested agent",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, with(toks("100", "0"), cost("0.5")...)...),
+				usageSpan("chat", "run", chatOp, with(toks("100", "0"), m...)...),
+				usageSpan("sub", "run", agentOp),
+				usageSpan("step", "sub", toolOp, with(toks("150", "0"), cost("0.6")...)...),
+				usageSpan("subchat", "step", chatOp, with(toks("100", "0"), m...)...),
+				usageSpan("subsub", "step", agentOp, with(toks("50", "0"), m...)...),
+			),
+			pricing: pricing, want: 1.1,
+		},
+		{
+			name: "outer emitted cost covers a call by the one key it reports",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, genai.InTokens, "100", genai.CostUSD, "0.5"),
+				usageSpan("chat", "run", chatOp, with(toks("100", "10"), m...)...),
+			),
+			pricing: pricing, want: 0.5,
+		},
+		{
+			name: "a zero count the calls do not report covers nothing",
+			tr: usageTrace(
+				usageSpan("run", "", agentOp, genai.InTokens, "0", genai.CostUSD, "0.5"),
+				usageSpan("chat", "run", chatOp, with(m, genai.OutTokens, "10")...),
+			),
+			pricing: pricing,
+			errSubs: []string{"cannot tell which calls"},
+		},
+		{
 			name: "a trace that emits every cost does not read its tokens",
 			tr: usageTrace(
 				usageSpan("run", "", agentOp, with(toks("7", "0"), cost("0.5")...)...),
@@ -392,6 +494,19 @@ func TestNestedCost(t *testing.T) {
 				t.Errorf("costSum = %v, CostOrZero = %v, want %v", got, zero, tt.want)
 			}
 		})
+	}
+}
+
+// TestTokenSumOverflow pins that input and output that only overflow together fail the
+// combined total and not the split one.
+func TestTokenSumOverflow(t *testing.T) {
+	t.Parallel()
+	tr := usageTrace(usageSpan("run", "", agentOp, toks(maxInt, "1")...))
+	if in, out, err := TokensInOut(tr); err != nil || in != math.MaxInt || out != 1 {
+		t.Errorf("TokensInOut = %d/%d, %v", in, out, err)
+	}
+	if n, err := tokenSum(tr); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Errorf("tokenSum = %d, %v, want an overflow error", n, err)
 	}
 }
 

@@ -17,6 +17,7 @@ type costItem struct {
 	cost    float64    // when emitted
 	tokens  spanTokens // when not
 	nested  bool       // under an invoke_agent below the span being folded
+	mixed   bool       // emitted cost that includes agents nested below its span
 }
 
 type costFold struct {
@@ -32,7 +33,9 @@ type costFold struct {
 // When a span emits cost and spans below it carry cost or derivable tokens:
 //   - all of those emit cost: the match-or-error rule applies to the amounts;
 //   - some have only tokens: the emitted cost replaces the calls that the span's own
-//     tokens match. If the span has no tokens to match, that is an error.
+//     tokens match. It is an error if the span has no tokens to match, if a replaced
+//     call shares no token key with it, or if a replaced amount also includes a nested
+//     agent that the span's tokens leave out.
 //
 // A span whose counted tokens sit above an emitted cost is also an error: the two
 // would count the same call twice, and nothing shows that they do not.
@@ -138,8 +141,23 @@ func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem
 		return nil, fmt.Errorf("budgets: span[%d] (%q) %s=%v: cannot tell which calls below it this cost covers: its tokens do not single them out",
 			i, name, genai.CostUSD, cost)
 	}
+	for _, it := range below {
+		if !coversAll && it.nested {
+			continue // left out of this cost, and kept
+		}
+		if !f.tokens.sharesKey(i, it.span) {
+			return nil, fmt.Errorf("budgets: span[%d] (%q) %s=%v: cannot tell whether this cost covers span[%d] (%q), which reports no token count to match",
+				i, name, genai.CostUSD, cost, it.span, f.t.Spans[it.span].Name)
+		}
+		if !coversAll && it.mixed {
+			return nil, fmt.Errorf("budgets: span[%d] (%q) %s=%v leaves nested agents out, but the cost of span[%d] (%q) below it includes a nested agent and cannot be split",
+				i, name, genai.CostUSD, cost, it.span, f.t.Spans[it.span].Name)
+		}
+	}
 	replaced, rest := all, []costItem(nil)
-	if !coversAll {
+	if coversAll {
+		self.mixed = len(nested) > 0
+	} else {
 		replaced, rest = own, nested
 	}
 	if cost < replaced && !sameCost(cost, replaced) {

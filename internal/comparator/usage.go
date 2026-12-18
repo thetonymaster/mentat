@@ -131,7 +131,12 @@ func (u *tokenUsage) fold(t *trace.Trace, tree usageTree, i int) ([2]tokenSums, 
 			return sums, err
 		}
 		for k := range sums {
-			sums[k].all += sub[k].all
+			// own never exceeds all, so checking all covers both.
+			all, ok := addCounts(sums[k].all, sub[k].all)
+			if !ok {
+				return sums, fmt.Errorf("budgets: span[%d] (%q): the sum of %s below it overflows int", i, t.Spans[i].Name, tokenKeys[k])
+			}
+			sums[k].all = all
 			sums[k].present = sums[k].present || sub[k].present
 			if !isAgent(t.Spans[kid]) {
 				sums[k].own += sub[k].own
@@ -154,19 +159,41 @@ func (u *tokenUsage) fold(t *trace.Trace, tree usageTree, i int) ([2]tokenSums, 
 	return sums, nil
 }
 
-// covers reports whether span i's own tokens equal those below it, for every key:
-// below everything (all), and below excluding nested agents (own). Both are false for
-// a span without tokens, which says nothing about the calls it covers.
+// covers reports whether span i's own tokens equal those below it, for every key it
+// reports: below everything (all), and below excluding nested agents (own). Both are
+// false when it shares no key with the spans below, which says nothing about the calls
+// it covers.
 func (u tokenUsage) covers(i int) (all, own bool) {
-	if !u.raw[i].any() {
-		return false, false
-	}
 	all, own = true, true
+	shared := false
 	for k, v := range u.raw[i] {
+		if !v.present {
+			continue
+		}
+		shared = shared || u.below[i][k].present
 		all = all && v.n == u.below[i][k].all
 		own = own && v.n == u.below[i][k].own
 	}
-	return all, own
+	return shared && all, shared && own
+}
+
+// sharesKey reports whether spans i and j report a token count under the same key.
+// Without one, a match on i's tokens says nothing about j.
+func (u tokenUsage) sharesKey(i, j int) bool {
+	for k := range tokenKeys {
+		if u.raw[i][k].present && u.raw[j][k].present {
+			return true
+		}
+	}
+	return false
+}
+
+// addCounts adds two non-negative counts; ok is false when the sum overflows int.
+func addCounts(a, b int) (sum int, ok bool) {
+	if a > math.MaxInt-b {
+		return 0, false
+	}
+	return a + b, true
 }
 
 // sameCost compares two USD amounts, allowing for float rounding only.

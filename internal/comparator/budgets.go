@@ -85,7 +85,14 @@ func (b budgets) Compare(_ context.Context, ev core.Evidence, e core.Expectation
 // added up, so budgets, cel and the summary never disagree (§5).
 func tokenSum(t *trace.Trace) (int, error) {
 	in, out, err := TokensInOut(t)
-	return in + out, err
+	if err != nil {
+		return 0, err
+	}
+	total, ok := addCounts(in, out)
+	if !ok {
+		return 0, fmt.Errorf("budgets: %d input and %d output tokens overflow int", in, out)
+	}
+	return total, nil
 }
 
 // deriveCost adds up the run's cost items (see costItems) and reports whether any
@@ -160,11 +167,17 @@ func TokensInOut(t *trace.Trace) (in, out int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	var totals [len(tokenKeys)]int
 	for _, c := range u.counted {
-		in += c[inKey].n
-		out += c[outKey].n
+		for k, key := range tokenKeys {
+			sum, ok := addCounts(totals[k], c[k].n)
+			if !ok {
+				return 0, 0, fmt.Errorf("budgets: the run's sum of %s overflows int", key)
+			}
+			totals[k] = sum
+		}
 	}
-	return in, out, nil
+	return totals[inKey], totals[outKey], nil
 }
 
 // CostOrZero is the reporter-facing cost: absent cost (incl. a nil trace) yields 0;
