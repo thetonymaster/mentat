@@ -35,7 +35,7 @@ defmodule Triagebot.Otel do
     case Enum.split(event, -1) do
       {span, [:start]} -> open(span, meta)
       {span, [:stop]} -> close(span, meta)
-      {_span, [:exception]} -> close_failed(meta)
+      {span, [:exception]} -> close_failed(span, meta)
     end
   end
 
@@ -64,7 +64,11 @@ defmodule Triagebot.Otel do
     finish(meta)
   end
 
-  defp close_failed(meta) do
+  # A failed LLM call still bills tokens; its error carries the counts.
+  defp close_failed(span, meta) do
+    with %Normandy.LLMError{usage_counts: %{} = counts} <- meta.reason,
+         do: :otel_span.set_attributes(current_span(), stop_attributes(span, counts))
+
     set_error(inspect(meta.reason, limit: 5, printable_limit: 200))
     finish(meta)
   end

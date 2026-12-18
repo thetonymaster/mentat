@@ -74,6 +74,25 @@ defmodule TriagebotTest do
     assert total == 2200
   end
 
+  test "a failed LLM call still records the tokens it billed, once" do
+    client =
+      Normandy.Test.FakeClient.new([
+        {:text, "cut off",
+         stop_reason: :max_tokens, usage: %{input_tokens: 700, output_tokens: 50}}
+      ])
+
+    assert {:error, %Normandy.LLMError{type: :max_tokens}} = Triagebot.run("hi", client)
+    spans = spans()
+
+    assert [%{attrs: chat, status: status}] = op(spans, "chat")
+    assert elem(status, 1) == :error
+    assert chat[:"gen_ai.usage.input_tokens"] == 700
+    assert chat[:"gen_ai.usage.output_tokens"] == 50
+
+    assert [%{attrs: run}] = op(spans, "invoke_agent")
+    refute Map.has_key?(run, :"gen_ai.usage.input_tokens")
+  end
+
   test "a failing tool marks its span as an error" do
     {_answer, spans} = run("tool_error")
 
