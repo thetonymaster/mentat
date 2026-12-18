@@ -21,7 +21,7 @@ defmodule Triagebot.Agent do
     is stated in the request; otherwise recommend the action and leave it to a person.
 
     Answer an incident with exactly these three lines and nothing else:
-    ROOT_CAUSE: <service name>
+    ROOT_CAUSE: <service name only, with no comment after it>
     EVIDENCE: <one sentence citing what the tools showed>
     ACTION: <one sentence with the recommended next step>
 

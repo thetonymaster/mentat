@@ -52,7 +52,7 @@ no_evidence|@deploy|in tools
 skips_logs|@deploy|in tools
 wrong_cause|@deploy|ROOT_CAUSE: checkout
 restarts|@deploy|forbidden tool "restart_service" was called
-token_hog|@deploy|exceed budget 40000
+token_hog|@deploy|total tokens 901200 exceed
 tool_error|@deploy|error spans exceed budget 0
 needless_tools|@no_tools|size(tools) == 0
 blames_symptom|@dependency|(catalog-db|reindex-job)

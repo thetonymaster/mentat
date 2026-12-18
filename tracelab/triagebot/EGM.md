@@ -22,7 +22,7 @@ Normandy's own bridge, `Normandy.Telemetry.OpenTelemetry` (2.6 or later), makes 
 | `execute_tool <tool>` | `invoke_agent` | `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` |
 
 ## Invariants
-- **Tokens are exported on the `chat` span only.** Normandy's bridge also puts them on the run and on each provider request. Mentat sums the attribute over every span, so it would count them three times. [span_processor.ex](./lib/triagebot/span_processor.ex) removes the other two copies. The scripted scenarios would not catch a regression, because their totals are far below the limits; the unit tests do.
+- **Token counts repeat on nested spans, and must agree.** Normandy's bridge puts each call's tokens on the `chat` span, on its provider request, and in the run's total. Mentat counts them once, and fails the token or cost check when the totals differ. The `token_hog` case in `verify.sh` checks the exact total.
 - **Every tool returns through `Otel.record_tool_call/2`.** Normandy's bridge never exports arguments or results; without it, `the result of tool …` has nothing to read.
 - **stdout carries only the answer.** Logger writes to stderr.
 - **Scenarios check the set of tools used, not their order.** The model may call them in any order or in parallel.

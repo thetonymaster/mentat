@@ -43,6 +43,11 @@ defmodule TriagebotTest do
   defp op(spans, op), do: Enum.filter(spans, &(&1.attrs["gen_ai.operation.name"] == op))
   defp tools(spans), do: spans |> op("execute_tool") |> Enum.map(& &1.attrs["gen_ai.tool.name"])
 
+  defp tokens(spans) do
+    sum = fn key -> spans |> Enum.map(&Map.get(&1.attrs, key, 0)) |> Enum.sum() end
+    {sum.("gen_ai.usage.input_tokens"), sum.("gen_ai.usage.output_tokens")}
+  end
+
   test "a run is one invoke_agent root with its chat and tool spans beneath it" do
     {answer, spans} = run("healthy")
 
@@ -61,31 +66,16 @@ defmodule TriagebotTest do
     assert logs.attrs["gen_ai.tool.call.result"] =~ "DiscountCalculator"
   end
 
-  test "each LLM call's tokens are counted once across the trace" do
+  # Mentat counts usage repeated on nested spans once, and errors when the totals differ.
+  test "the run's token total equals the sum of its LLM calls" do
     {_answer, spans} = run("healthy")
 
-    total =
-      for s <- spans,
-          k <- ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"],
-          reduce: 0,
-          do: (sum -> sum + Map.get(s.attrs, k, 0))
-
     # The healthy script makes two calls of 1000 input and 100 output tokens.
-    assert total == 2200
+    assert tokens(op(spans, "chat")) == {2000, 200}
+    assert tokens(op(spans, "invoke_agent")) == {2000, 200}
   end
 
-  test "a provider request span keeps its attributes but not its tokens" do
-    # Scripted models make no provider request, so this fires the event Normandy fires.
-    meta = %{model: "claude-opus-5-5", request_kind: :initial}
-    stop = Map.merge(meta, %{response_id: "msg_1", input_tokens: 1000, output_tokens: 100})
-    :telemetry.span([:normandy, :llm, :request], meta, fn -> {:ok, stop} end)
-
-    assert [%{name: "chat claude-opus-5-5 request", attrs: attrs}] = spans()
-    assert attrs["gen_ai.response.id"] == "msg_1"
-    refute Enum.any?(Map.keys(attrs), &String.starts_with?(&1, "gen_ai.usage."))
-  end
-
-  test "a failed LLM call still records the tokens it billed, once" do
+  test "a failed LLM call records the tokens it billed, on the call and on the run" do
     client =
       Normandy.Test.FakeClient.new([
         {:text, "cut off",
@@ -95,13 +85,10 @@ defmodule TriagebotTest do
     assert {:error, %Normandy.LLMError{type: :max_tokens}} = Triagebot.run("hi", client)
     spans = spans()
 
-    assert [%{attrs: chat, status: status}] = op(spans, "chat")
+    assert [%{status: status}] = op(spans, "chat")
     assert elem(status, 1) == :error
-    assert chat["gen_ai.usage.input_tokens"] == 700
-    assert chat["gen_ai.usage.output_tokens"] == 50
-
-    assert [%{attrs: run}] = op(spans, "invoke_agent")
-    refute Map.has_key?(run, "gen_ai.usage.input_tokens")
+    assert tokens(op(spans, "chat")) == {700, 50}
+    assert tokens(op(spans, "invoke_agent")) == {700, 50}
   end
 
   test "a failing tool marks its span as an error" do
