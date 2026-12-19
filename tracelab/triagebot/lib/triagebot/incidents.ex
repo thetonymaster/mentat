@@ -10,7 +10,8 @@ defmodule Triagebot.Incidents do
 
   The other ten are in `@climb`, for `features/climb.feature`. Each hides its cause behind
   something that looks like it: a deploy just before the symptom, a healthy service in
-  between, a busy victim. `climb.sh` refuses to score a version after this file changed.
+  between, a busy victim. `Triagebot.HardIncidents` adds twelve more. `climb.sh` refuses to
+  score a version after either file changed.
   """
 
   @services %{
@@ -215,7 +216,10 @@ defmodule Triagebot.Incidents do
     }
   }
 
-  @world Map.merge(@services, @climb, fn name, _, _ -> raise "two incidents define #{name}" end)
+  @world [@climb, Triagebot.HardIncidents.services()]
+         |> Enum.reduce(@services, fn more, world ->
+           Map.merge(world, more, fn name, _, _ -> raise "two incidents define #{name}" end)
+         end)
 
   @spec read(:metrics | :logs | :deploys, String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def read(kind, service) do

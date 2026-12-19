@@ -365,7 +365,8 @@ surface suffices.
 - `internal/` — `engine`, `driver`, `correlate`, `store`, `comparator`, `steps`, `ctl`
 - `tracelab/` — deterministic SUTs (`researchbot`); `deploy/` — Tempo + Collector
 - `docs/superpowers/specs` — design; `docs/superpowers/plans` — implementation plans;
-  `docs/architecture/mentat-architecture.html` — interactive diagram
+  `docs/architecture/mentat-architecture.html` — interactive diagram;
+  [`docs/experiments`](docs/experiments) — measured experiments with Mentat
 
 ## Development
 
