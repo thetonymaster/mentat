@@ -8,18 +8,25 @@
 # SPLIT is train, val or test (climb.feature), or hard-train, hard-val or hard-test
 # (climb_hard.feature). Results go to runs/VERSION. A VERSION is one state of the agent: change
 # it, use a new name.
+# TRIAGE_AGENT=langchain runs ../triagebot-langchain, the same agent in another framework. It
+# takes the same test, so its versions can be compared with those of this one.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 die() { echo "climb.sh: $*" >&2; exit 2; }
-usage() { sed -n '2,10p' "$0" >&2; exit 2; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
 splits=(train val test hard-train hard-val hard-test)
 split() { [[ " ${splits[*]} " == *" $1 "* ]] || die "split: want one of ${splits[*]}, got '$1'"; }
 version() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ && "$1" != .* ]] || die "version: want letters, digits, . _ -, got '$1'"; }
 digest() { shasum -a 256 | cut -d' ' -f1; }
 
 # What a climb may change.
-agent=(lib/triagebot.ex lib/triagebot/agent.ex lib/triagebot/tools.ex)
+case "${TRIAGE_AGENT:-normandy}" in
+  normandy) config=mentat.yaml agent=(lib/triagebot.ex lib/triagebot/agent.ex lib/triagebot/tools.ex) ;;
+  langchain) config="" lc=../triagebot-langchain
+    agent=("$lc"/{agent.py,tracing.py,script.py,spec.json,uv.lock}) ;;
+  *) die "TRIAGE_AGENT: want normandy or langchain, got '$TRIAGE_AGENT'" ;;
+esac
 # What it may not: a different test makes the scores incomparable.
 scenarios=(features/climb.feature features/climb_hard.feature)
 exam=("${scenarios[@]}" lib/triagebot/incidents.ex lib/triagebot/hard_incidents.ex mentat.yaml bin/record bin/triagebot mix.lock)
@@ -42,6 +49,11 @@ run() {
   (cd ../.. && go build -trimpath -buildvcs=false -o "tracelab/triagebot/$out/mentat" ./cmd/mentat)
   mv "$out/mentat" "$dir/mentat"
   mix compile --warnings-as-errors >"$dir/build.log" 2>&1 || { cat "$dir/build.log"; exit 1; }
+  if [[ -z "$config" ]]; then
+    { uv sync --frozen --project "$lc" && "$lc/export.sh"; } >"$dir/build.log" 2>&1 || { cat "$dir/build.log"; exit 1; }
+    config="$out/mentat.yaml"
+    sed "s|\"\./bin/|\"$lc/bin/|" mentat.yaml >"$config"
+  fi
   pin "$dir/exam.sha" "$(cat "${exam[@]}" "$dir/mentat" | digest)" "the test (scenarios, incidents, config or Mentat)"
   pin "$dir/agent.sha" "$({ echo "script=${TRIAGE_SCRIPT:-}"; cat "${agent[@]}"; } | digest)" "the agent"
   cp "${agent[@]}" "$dir/agent/"
@@ -50,7 +62,7 @@ run() {
   n=$(find "$out" -name 'rep*.json' | wc -l)
   for ((rep = n + 1; rep <= n + $3; rep++)); do
     # Exit 1 only means "a scenario failed"; the report says which.
-    CLIMB_ANSWERS="$PWD/$dir/answers" "$dir/mentat" run -concurrency 4 -tags "@climb && @$2" \
+    CLIMB_ANSWERS="$PWD/$dir/answers" "$dir/mentat" run -config "$config" -concurrency 4 -tags "@climb && @$2" \
       -report-json "$out/partial.json" "${scenarios[@]}" >"$out/rep$rep.log" 2>&1 || true
     [[ -s "$out/partial.json" ]] || { cat "$out/rep$rep.log"; die "mentat wrote no report for rep $rep"; }
     jq -e --argjson want "$want" '.Total == $want and (.interrupted | not)' "$out/partial.json" >/dev/null ||

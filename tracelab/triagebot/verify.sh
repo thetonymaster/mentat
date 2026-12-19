@@ -4,6 +4,7 @@
 #   ./verify.sh --live  also checks Mentat's LLM judge with a right and a wrong explanation,
 #                       and runs every scenario against Claude (needs ANTHROPIC_API_KEY
 #                       or API_KEY, and costs money)
+# TRIAGE_AGENT=langchain checks ../triagebot-langchain instead, which also needs uv.
 # Needs elixir, go, jq, curl, and Tempo plus the collector from ../../deploy.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,9 +25,17 @@ bad=0
 (cd ../.. && go build -o "$tmp/mentat" ./cmd/mentat)
 { mix deps.get && mix compile --warnings-as-errors; } >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
 
+case "${TRIAGE_AGENT:-normandy}" in
+  normandy) config=mentat.yaml ;;
+  langchain) config="$tmp/mentat.yaml" lc=../triagebot-langchain
+    { uv sync --frozen --project "$lc" && "$lc/export.sh"; } >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
+    sed "s|\"\./bin/|\"$lc/bin/|" mentat.yaml >"$config" ;;
+  *) echo "TRIAGE_AGENT: want normandy or langchain, got '$TRIAGE_AGENT'" >&2; exit 2 ;;
+esac
+
 # Exit 1 only means "a scenario failed"; a missing report means Mentat itself broke.
 scripted() { # scripted SCRIPT TAG
-  TRIAGE_SCRIPT="$1" CLIMB_ANSWERS="$tmp" "$tmp/mentat" run -report-json "$tmp/$1$2.json" -tags "$2" features >"$tmp/$1$2.log" 2>&1 || true
+  TRIAGE_SCRIPT="$1" CLIMB_ANSWERS="$tmp" "$tmp/mentat" run -config "$config" -report-json "$tmp/$1$2.json" -tags "$2" features >"$tmp/$1$2.log" 2>&1 || true
 }
 # check SCRIPT TAG WANT: an empty WANT means the scenario must pass. JUDGE means the LLM
 # judge must have rejected the answer: its reason is free text after "result failed: ". A
@@ -108,7 +117,7 @@ while IFS='|' read -r script tag want; do check "$script" "$tag" "$want"; done <
 
 if [[ -n "$live" ]]; then
   echo "live:"
-  TRIAGE_SCRIPT="" "$tmp/mentat" run -concurrency 4 -report-json "$tmp/live.json" features/triage.feature >"$tmp/live.log" 2>&1 || bad=1
+  TRIAGE_SCRIPT="" "$tmp/mentat" run -config "$config" -concurrency 4 -report-json "$tmp/live.json" features/triage.feature >"$tmp/live.log" 2>&1 || bad=1
   [[ -s "$tmp/live.json" ]] || { cat "$tmp/live.log"; exit 1; }
   jq -r '.Scenarios[] | "\(if .Pass then "ok   " else "WRONG" end) \(.Tags[0]) \((.Reasons // []) | join("; "))"' "$tmp/live.json"
 fi

@@ -40,6 +40,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   `hard-*` splits left room to improve: two rules added to the prompt took Haiku from 28 of
   40 to 120 of 120 on `hard-test`, which played no part in choosing them.
 
+- **`tracelab/triagebot-langchain`, the same agent built with LangChain**, to compare
+  frameworks on one task with the same scenarios. Both passed equally often and took about
+  the same time; LangChain cost 44% more per run because it does not cache the prompt by
+  default. `TRIAGE_AGENT=langchain` selects it in `climb.sh` and `verify.sh`, and
+  `trace_stats.py` saves the time, tokens and billed cost of every run from its trace.
+
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair
   using only the standard library, and a CI gate applies it to every pair of the 40

@@ -33,6 +33,17 @@ Haiku passes nearly all of those, so climb on the hard splits: `hard-train`, `ha
 
 `compare` rejects a version that restarted a service without approval in any split, and says `CANNOT TELL` when the change is within the margin. Runs that broke (API error, no trace) are counted apart from wrong answers, and a verdict must still hold when those of the version it favours count as failures. Results go to `runs/` (not in git). A version is tied to the agent files and to the test it took, so editing an incident or a scenario means a new baseline.
 
+### Time and tokens
+[trace_stats.py](./trace_stats.py) reads each run's trace and keeps its time, calls, tokens and billed cost, cached tokens included:
+
+1. `./trace_stats.py save v1` soon after each climb, because Tempo drops old traces. It exits 1 when a run has no usable trace.
+2. `./trace_stats.py table hard-val v0 v1` prints the means per run.
+
+It knows only Haiku's prices; add a model to `PRICES` before saving its runs.
+
+### Another framework
+`TRIAGE_AGENT=langchain` makes `climb.sh` and `verify.sh` run [triagebot-langchain](../triagebot-langchain/EGM.md), the same agent built with LangChain. It takes the same test, so `compare` works between the two. Both pass equally often; its EGM.md has the comparison.
+
 ### Result on the hard splits
 Two rules in the system prompt took Haiku 5.5 from about two passes in three to nearly all, on 2026-12-18 at medium effort. 30 runs per incident, except `h1` on hard-test (10):
 
