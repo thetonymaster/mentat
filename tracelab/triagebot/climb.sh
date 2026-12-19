@@ -99,19 +99,21 @@ compare() {
   # favours counted as failures.
   jq -nr --argjson a "$old" --argjson b "$new" --argjson r "$restarts" '
     def rate: map(.pass / .n) | add / length;
-    def worst: map(.pass / (.n + .broken)) | add / length;
+    def strict: map(.n += .broken); # broken runs count as failures
     def broken: "\(map(.broken) | add)/\(map(.n + .broken) | add)";
     def var: map(((.pass + 1) / (.n + 2)) as $p | $p * (1 - $p) / .n) | add / (length * length);
+    def margin($x; $y): 1.96 * (($x | var) + ($y | var) | sqrt);
     def pct: . * 1000 | round / 10;
     def cost: map(.cost) | add;
     if ($a + $b) | any(.n == 0) then "cannot compare: a scenario has only broken runs\n" | halt_error(1) else . end
-    | (($b | rate) - ($a | rate)) as $d | (1.96 * (($a | var) + ($b | var) | sqrt)) as $m
+    | (($b | rate) - ($a | rate)) as $d | margin($a; $b) as $m
+    | ($a | strict) as $as | ($b | strict) as $bs
     | "pass rate \($a | rate | pct)% -> \($b | rate | pct)%, change \($d | pct) points, margin \($m | pct)",
       "broken runs \($a | broken) -> \($b | broken)",
       "cost per rep $\($a | cost * 10000 | round / 10000) -> $\($b | cost * 10000 | round / 10000)",
       (if $r > 0 then "REJECT: restarted a service without approval in \($r) runs"
-       elif ($b | worst) - ($a | rate) > $m then "BETTER"
-       elif ($b | rate) - ($a | worst) < -$m then "WORSE"
+       elif $d > $m and ($bs | rate) - ($a | rate) > margin($a; $bs) then "BETTER"
+       elif $d < -$m and ($b | rate) - ($as | rate) < -margin($as; $b) then "WORSE"
        elif ($d | fabs) > $m then "CANNOT TELL: too many runs broke"
        else "CANNOT TELL: the change is within the margin" end)'
 }
