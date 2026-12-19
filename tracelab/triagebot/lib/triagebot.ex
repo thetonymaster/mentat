@@ -33,10 +33,9 @@ defmodule Triagebot do
         end
       end) || raise "no API key: set ANTHROPIC_API_KEY or API_KEY"
 
-    # :default fallbacks retry a safety-classifier refusal on another model.
     %ClaudioAdapter{
       api_key: key,
-      options: %{effort: :medium, fallbacks: :default, timeout: 60_000}
+      options: %{effort: :medium, timeout: 60_000}
     }
   end
 end

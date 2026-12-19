@@ -7,8 +7,16 @@ targets:
     command: ["./bin/triagebot"]
     run_timeout: 3m
     max_concurrency: 4
+  # The same agent, for climb.sh: it also saves each answer, which Mentat's report leaves out.
+  triagebot-recorded:
+    adapter: shell
+    command: ["./bin/record"]
+    run_timeout: 3m
+    max_concurrency: 4
 pricing:
   claude-opus-5-5: { inputPerMTok: 4.0, outputPerMTok: 20.0 }
+  claude-sonnet-5-5: { inputPerMTok: 2.0, outputPerMTok: 10.0 }
+  claude-haiku-5-5: { inputPerMTok: 0.1, outputPerMTok: 0.5 } # prompts up to 100K tokens
   # The default judge behind "the result means". Mentat refuses to finish a run whose judge
   # calls it cannot price.
   claude-haiku-4-5: { inputPerMTok: 1.0, outputPerMTok: 5.0 }

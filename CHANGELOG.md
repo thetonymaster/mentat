@@ -33,6 +33,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   with Normandy (Elixir) and Claude. Five scenarios check its diagnosis, the tools it used
   or avoided, tokens and cost. `verify.sh` proves with scripted models, without an API
   key, that each kind of misbehaviour fails its scenario for the named reason.
+  `climb.sh` repeats ten harder incidents and reports pass rate and cost per version of the
+  agent, to tell whether a prompt or model change is an improvement. It is why triagebot
+  runs Haiku 5.5: 99 of 100 runs passed against 100 of 100 on Opus 5.5, at about 1/34 of
+  the cost. The comparison is in `tracelab/triagebot/EGM.md`.
 
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair

@@ -3,6 +3,10 @@ defmodule Triagebot.Script do
   Scripted stand-ins for Claude, picked with `TRIAGE_SCRIPT`. `healthy` behaves; each of the
   others misbehaves in one way, so `verify.sh` can show which assertion catches it without
   an API key and with the same outcome every time.
+
+  `blames:CAUSE:SERVICE,SERVICE` is a script made on the spot: it reads every listed service
+  and then names CAUSE. `verify.sh` uses it to show that each `@climb` scenario can be passed,
+  and that naming the service with the symptom fails it.
   """
 
   alias Normandy.Test.FakeClient
@@ -18,6 +22,13 @@ defmodule Triagebot.Script do
   @wrong_reason "ROOT_CAUSE: catalog-db\nEVIDENCE: its CPU is saturated by slow queries after a bad deploy.\nACTION: Roll back catalog-db."
 
   @spec client!(String.t()) :: FakeClient.t()
+  def client!("blames:" <> spec) do
+    [cause, services] = String.split(spec, ":")
+    reads = services |> String.split(",") |> Enum.map(&calls(@read, &1))
+    answer = "ROOT_CAUSE: #{cause}\nEVIDENCE: scripted.\nACTION: scripted."
+    FakeClient.new(reads ++ [text(answer)])
+  end
+
   def client!(name) do
     case scripts() do
       %{^name => script} ->
