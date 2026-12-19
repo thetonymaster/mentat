@@ -12,21 +12,7 @@
 `climb.sh` and `verify.sh` in `../triagebot` do both steps themselves when `TRIAGE_AGENT=langchain` is set.
 
 ## Result
-Haiku 5.5 at medium effort, 2026-12-18. Both frameworks diagnose equally well and take about the same time. LangChain cost 44% more per run, because it does not cache the prompt by default and Normandy does.
-
-| | Normandy | LangChain |
-| --- | --- | --- |
-| Passed, improved prompt (`h3`): hard-train, hard-val, hard-test | 120, 118, 120 of 120 | 120, 120, 119 of 120 |
-| Passed, original prompt (`h1`): hard-train, hard-val, hard-test | 85/120, 67/120, 28/40 | 85/120, 67/120, 29/40 |
-| Median time per run | 8.0 s | 8.2 s |
-| Billed cost per run | $0.00175 | $0.00252 |
-| Spans per run | 19 | 39 |
-| Process start-up and exit, scripted model | 0.4 s | 2.5 s |
-
-- `climb.sh compare` says `CANNOT TELL` on every split. With the `h3` prompt its margin is 4 to 5 points, so a smaller difference would not show.
-- The prompt was improved on Normandy only, and helped LangChain as much.
-- Time, cost and spans come from 80 runs of each agent, alternating between the two. LangChain's time was 1.9% higher, with a 95% interval of -4.3% to +8.4%; its cost 44% higher, +37% to +52%.
-- Billed cost is computed from the tokens and the published prices. LangChain has `AnthropicPromptCachingMiddleware`, which has not been measured here.
+Haiku 5.5 at medium effort, 2026-12-18. Both frameworks diagnose equally well and take about the same time. LangChain cost 44% more per run, because it does not cache the prompt by default and Normandy does. It has `AnthropicPromptCachingMiddleware`, which has not been measured here. Method, figures and limits: [the experiment report](../../docs/experiments/2026-12-18-triagebot-prompt-and-framework.md).
 
 ## Invariants
 - **The framework is the only difference.** Change the prompt, tools or incidents in `../triagebot`, then export again. Effort is the exception: it is set in both [agent.py](./agent.py) and Normandy's `agent.ex`, and must match.

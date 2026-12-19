@@ -42,7 +42,7 @@ Haiku passes nearly all of those, so climb on the hard splits: `hard-train`, `ha
 It knows only Haiku's prices; add a model to `PRICES` before saving its runs.
 
 ### Another framework
-`TRIAGE_AGENT=langchain` makes `climb.sh` and `verify.sh` run [triagebot-langchain](../triagebot-langchain/EGM.md), the same agent built with LangChain. It takes the same test, so `compare` works between the two. Both pass equally often; its EGM.md has the comparison.
+`TRIAGE_AGENT=langchain` makes `climb.sh` and `verify.sh` run [triagebot-langchain](../triagebot-langchain/EGM.md), the same agent built with LangChain. It takes the same test, so `compare` works between the two. Both pass equally often; [the experiment report](../../docs/experiments/2026-12-18-triagebot-prompt-and-framework.md) has the comparison, and the method behind the result below.
 
 ### Result on the hard splits
 Two rules in the system prompt took Haiku 5.5 from about two passes in three to nearly all, on 2026-12-18 at medium effort. 30 runs per incident, except `h1` on hard-test (10):
