@@ -36,7 +36,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   `climb.sh` repeats ten harder incidents and reports pass rate and cost per version of the
   agent, to tell whether a prompt or model change is an improvement. It is why triagebot
   runs Haiku 5.5: 99 of 100 runs passed against 100 of 100 on Opus 5.5, at about 1/34 of
-  the cost. The comparison is in `tracelab/triagebot/EGM.md`.
+  the cost. The comparison is in `tracelab/triagebot/EGM.md`. Twelve harder incidents in the
+  `hard-*` splits left room to improve: two rules added to the prompt took Haiku from 28 of
+  40 to 120 of 120 on `hard-test`, which played no part in choosing them.
 
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair

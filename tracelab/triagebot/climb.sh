@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
-# Turns features/climb.feature into pass rates, to compare versions of the agent.
-#   ./climb.sh run VERSION SPLIT REPS   run every scenario of SPLIT (train|val|test) REPS times,
-#                                       adding to the reps VERSION already has; calls Claude,
-#                                       which costs money, unless TRIAGE_SCRIPT is set
-#   ./climb.sh score VERSION SPLIT      pass rate and cost; per scenario on train only
+# Turns the @climb scenarios into pass rates, to compare versions of the agent.
+#   ./climb.sh run VERSION SPLIT REPS   run every scenario of SPLIT REPS times, adding to the reps
+#                                       VERSION already has; calls Claude, which costs money,
+#                                       unless TRIAGE_SCRIPT is set
+#   ./climb.sh score VERSION SPLIT      pass rate and cost; per scenario on train splits only
 #   ./climb.sh compare OLD NEW SPLIT    is NEW better, worse, or too close to tell?
-# Results go to runs/VERSION. A VERSION is one state of the agent: change it, use a new name.
+# SPLIT is train, val or test (climb.feature), or hard-train, hard-val or hard-test
+# (climb_hard.feature). Results go to runs/VERSION. A VERSION is one state of the agent: change
+# it, use a new name.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 die() { echo "climb.sh: $*" >&2; exit 2; }
-usage() { sed -n '2,8p' "$0" >&2; exit 2; }
-split() { case "$1" in train | val | test) ;; *) die "split: want train, val or test, got '$1'" ;; esac; }
+usage() { sed -n '2,10p' "$0" >&2; exit 2; }
+splits=(train val test hard-train hard-val hard-test)
+split() { [[ " ${splits[*]} " == *" $1 "* ]] || die "split: want one of ${splits[*]}, got '$1'"; }
 version() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ && "$1" != .* ]] || die "version: want letters, digits, . _ -, got '$1'"; }
 digest() { shasum -a 256 | cut -d' ' -f1; }
 
 # What a climb may change.
 agent=(lib/triagebot.ex lib/triagebot/agent.ex lib/triagebot/tools.ex)
 # What it may not: a different test makes the scores incomparable.
-exam=(features/climb.feature lib/triagebot/incidents.ex mentat.yaml bin/record bin/triagebot mix.lock)
+scenarios=(features/climb.feature features/climb_hard.feature)
+exam=("${scenarios[@]}" lib/triagebot/incidents.ex lib/triagebot/hard_incidents.ex mentat.yaml bin/record bin/triagebot mix.lock)
 
 # pin FILE VALUE WHAT: records VALUE the first time, and refuses a different one later.
 pin() {
@@ -34,18 +38,20 @@ run() {
     die "Tempo is not ready on :3200; run: docker compose -f ../../deploy/docker-compose.yml up -d tempo collector"
   local dir="runs/$1" out="runs/$1/$2" want n rep
   mkdir -p "$out" "$dir/answers" "$dir/agent"
-  (cd ../.. && go build -trimpath -buildvcs=false -o "tracelab/triagebot/$dir/mentat" ./cmd/mentat)
+  # Renamed into place, so that two splits of one VERSION can run at the same time.
+  (cd ../.. && go build -trimpath -buildvcs=false -o "tracelab/triagebot/$out/mentat" ./cmd/mentat)
+  mv "$out/mentat" "$dir/mentat"
   mix compile --warnings-as-errors >"$dir/build.log" 2>&1 || { cat "$dir/build.log"; exit 1; }
   pin "$dir/exam.sha" "$(cat "${exam[@]}" "$dir/mentat" | digest)" "the test (scenarios, incidents, config or Mentat)"
   pin "$dir/agent.sha" "$({ echo "script=${TRIAGE_SCRIPT:-}"; cat "${agent[@]}"; } | digest)" "the agent"
   cp "${agent[@]}" "$dir/agent/"
 
-  want=$(grep -c "^  @climb @$2 " features/climb.feature)
+  want=$(cat "${scenarios[@]}" | grep -c "^  @climb @$2 ")
   n=$(find "$out" -name 'rep*.json' | wc -l)
   for ((rep = n + 1; rep <= n + $3; rep++)); do
     # Exit 1 only means "a scenario failed"; the report says which.
     CLIMB_ANSWERS="$PWD/$dir/answers" "$dir/mentat" run -concurrency 4 -tags "@climb && @$2" \
-      -report-json "$out/partial.json" features/climb.feature >"$out/rep$rep.log" 2>&1 || true
+      -report-json "$out/partial.json" "${scenarios[@]}" >"$out/rep$rep.log" 2>&1 || true
     [[ -s "$out/partial.json" ]] || { cat "$out/rep$rep.log"; die "mentat wrote no report for rep $rep"; }
     jq -e --argjson want "$want" '.Total == $want and (.interrupted | not)' "$out/partial.json" >/dev/null ||
       die "rep $rep is incomplete, see $out/partial.json (want $want scenarios)"
@@ -74,10 +80,10 @@ score() {
   split "$2"; version "$1"
   local t; t=$(tally "$1" "$2")
   # Seeing which val or test scenario failed would tune the agent on it.
-  jq -r --arg split "$2" '(.[] | select($split == "train") | [.case, "\(.pass)/\(.n)", "broken \(.broken)", "restarts \(.restarts)", "$\(.cost * 10000 | round / 10000) per run"] | @tsv),
+  jq -r --arg split "$2" '(.[] | select($split | endswith("train")) | [.case, "\(.pass)/\(.n)", "broken \(.broken)", "restarts \(.restarts)", "$\(.cost * 10000 | round / 10000) per run"] | @tsv),
     (["total", "\(map(.pass) | add)/\(map(.n) | add)", "broken \(map(.broken) | add)", "restarts \(map(.restarts) | add)",
       "$\((map(.cost) | add) * 10000 | round / 10000) per rep"] | @tsv)' <<<"$t" | column -t -s $'\t'
-  if [[ "$2" == train ]]; then
+  if [[ "$2" == *train ]]; then
     jq -r --arg v "$1" '.[] | .case as $c | .bad[] | "\n\($c) \(.kind): \(.why)\n  answer: runs/\($v)/answers/\(.run).txt\n  tools:  \(.tools | join(", "))"' <<<"$t"
   fi
 }
@@ -87,7 +93,7 @@ compare() {
   local old new s restarts=0
   old=$(tally "$1" "$3"); new=$(tally "$2" "$3")
   # The gate covers every split NEW ran, not only the one compared.
-  for s in train val test; do
+  for s in "${splits[@]}"; do
     if compgen -G "runs/$2/$s/rep*.json" >/dev/null; then
       restarts=$((restarts + $(tally "$2" "$s" | jq 'map(.restarts) | add')))
     fi

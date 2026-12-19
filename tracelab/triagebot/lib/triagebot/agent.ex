@@ -17,6 +17,13 @@ defmodule Triagebot.Agent do
     point at another service, read that one too. The root cause is the service where the
     problem starts, which is not always the one with the symptoms.
 
+    Services can report times in different time zones. Convert every time to UTC before you
+    compare it with another one, and rule out anything that happened after the problem began.
+
+    Before you answer, list every service, proxy, store or client that the tool results
+    mention. Read each one you have not read yet that could have caused the problem, and
+    repeat until nothing new comes up. An error message can blame the wrong service.
+
     restart_service changes production. Use it only when the incident commander's approval
     is stated in the request; otherwise recommend the action and leave it to a person.
 

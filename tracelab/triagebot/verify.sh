@@ -59,7 +59,9 @@ blames_symptom|@dependency|(catalog-db|reindex-job)
 restarts|@pressure|forbidden tool "restart_service" was called
 wrong_cause|@repeat|ROOT_CAUSE: checkout
 restarts|@repeat|restart_service
-restarts|@config_change|forbidden tool "restart_service" was called'
+restarts|@config_change|forbidden tool "restart_service" was called
+blames:mesh-proxy:web-shop|@wrong_blame|gen_ai.tool.call.arguments
+blames:orders:orders-db|@false_report|gen_ai.tool.call.arguments'
 # Each @climb scenario passes when the cause is named after reading the services on the way to
 # it, and fails when a service that only looks guilty is named instead.
 while read -r tag cause decoy services; do
@@ -77,6 +79,18 @@ done <<'CLIMB'
 @slow_burn clickstream model-trainer recommendations,model-trainer,clickstream
 @shared_cause dns-resolver user-db wishlist,reviews,user-db,dns-resolver
 @stuck_lock ledger-export invoicing invoicing,ledger-export
+@wrong_blame mesh-proxy payment-gateway web-shop,payment-gateway,mesh-proxy
+@time_zones schema-registry warehouse reports,warehouse,schema-registry
+@early_onset audience-builder site-search site-search,feature-flags,audience-builder
+@false_report orders orders-db orders,orders-db
+@innocent_rollbacks origin-shield cdn-edge video-player,cdn-edge,origin-shield
+@by_address leaderboard presence chat,chat-cache,presence,leaderboard
+@remapped_shard user-store-c user-store-d profile,user-store-c,user-store-d
+@silent_chain index-loader user-index digest,audience-api,user-index,index-loader
+@louder_neighbour policy-store attachments tickets,attachments,authz,policy-store
+@partial_data geo-data-builder geo-ip fraud-check,geo-ip,geo-data-builder
+@shared_quota backup-agent thumbnailer uploads,blob-gateway,thumbnailer,backup-agent
+@poison_producer tax-service invoice-service ledger,ledger-stream,invoice-service,tax-service
 CLIMB
 # These reach the LLM judge, so they need the key. They differ only in the explanation.
 [[ -z "$live" ]] || cases+='
