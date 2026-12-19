@@ -37,7 +37,7 @@ const wantBoundedQualifier5s = "trace-completeness: bounded by ingestion window 
 // report is asserted structurally (ScenarioResult.Qualifiers), and the JUnit XML by the
 // verbatim <system-out> the reporter emits on passing cases. Each subtest execs the
 // prebuilt mentatBin writing its own report file, so the two Tempo-ingestion waits
-// overlap. Requires: make harness-up (Tempo + Collector + orderflow containers).
+// overlap. Requires: task harness-up (Tempo + Collector + orderflow containers).
 func TestCompletenessQualifierInReports(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

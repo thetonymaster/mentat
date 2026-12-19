@@ -102,7 +102,7 @@ deterministic.
 
 - **Language/module:** Go (module `github.com/thetonymaster/mentat`), currently on Go 1.25.
 - **Formatting & static analysis:** `gofmt -l .` MUST be clean and `go vet ./...` MUST pass
-  before any commit; run `golangci-lint run` when a `.golangci.yml` is present. `make ci`
+  before any commit; run `golangci-lint run` when a `.golangci.yml` is present. `task ci`
   runs the full gate and is the source of truth.
 - **Errors:** wrap with `fmt.Errorf("doing X: %w", err)`; messages name the concrete failing
   thing and the offending value, never `"invalid input"`.
@@ -149,7 +149,7 @@ the repository owner's approval before merge.
 - **MINOR** — a new principle or section added, or materially expanded guidance.
 - **PATCH** — clarifications, wording, and non-semantic refinements.
 
-**Compliance:** every PR MUST pass `make ci` and the **go-reviewer** `gate` audit, which
+**Compliance:** every PR MUST pass `task ci` and the **go-reviewer** `gate` audit, which
 verify adherence to these principles. Any deliberate deviation MUST be justified in the PR
 description (mirroring the plan template's Complexity Tracking) and approved explicitly;
 unjustified violations block the merge.

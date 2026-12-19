@@ -29,9 +29,9 @@ Make targets, run from the repository root:
 
 | Target | Action |
 | --- | --- |
-| `make harness-up` | runs `make labs`, then `docker compose up -d` |
-| `make harness-down` | runs `docker compose down -v` |
-| `make smoke` | runs `smoke.sh` |
+| `task harness-up` | runs `task labs`, then `docker compose up -d` |
+| `task harness-down` | runs `docker compose down -v` |
+| `task smoke` | runs `smoke.sh` |
 
 Scripts:
 
@@ -66,4 +66,4 @@ Scripts:
 ## Verification
 
 - With the harness running: `bash deploy/orderflow-smoke.sh`
-- `make smoke` also runs, but a pass does not show that a trace was stored.
+- `task smoke` also runs, but a pass does not show that a trace was stored.

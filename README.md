@@ -8,7 +8,7 @@ from Tempo, and run **comparators** that assert *how it behaved* and *what it pr
 
 ```bash
 # 1. bring up the local Tempo + OTel Collector
-make harness-up
+task harness-up
 
 # 2. run the behaviour specs against the researchbot agent SUT
 go run ./cmd/mentat run features/research_agent.feature
@@ -17,7 +17,7 @@ go run ./cmd/mentat run features/research_agent.feature
 go run ./cmd/mentatctl agent run --target research-agent --scenario happy
 go run ./cmd/mentatctl agent tools --last
 
-make harness-down
+task harness-down
 ```
 
 > The quickstart names a single feature file rather than the whole `features/`
@@ -213,7 +213,7 @@ queried, the exact TraceQL query it issued, and a three-item triage checklist:
 correlate: no trace for run "…" within 30s (0 spans seen)
 	store: http://localhost:3200
 	query: { .test.run.id = "…" }
-	checklist: (1) is the collector/Tempo up? (deploy: make harness-up)
+	checklist: (1) is the collector/Tempo up? (deploy: task harness-up)
 	           (2) does the SUT export OTLP to the endpoint above?
 	           (3) were OTEL_RESOURCE_ATTRIBUTES applied? (run with -vv to see injected env)
 ```
@@ -370,6 +370,13 @@ surface suffices.
 ## Development
 
 `CLAUDE.md` is the contributor guide: uber gomock, table-driven tests, 80% coverage
-floor, no silent fallbacks, interfaces + manual DI. `make ci` runs the full gate.
+floor, no silent fallbacks, interfaces + manual DI. `task ci` runs the full gate.
 Subagents (`go-test-writer`, `go-coder`, `go-reviewer`) and skills (`/traces`,
 `/coverage`) live under `.claude/`.
+
+Tasks run with [Task](https://taskfile.dev) (`brew install go-task`); `task --list` shows
+them all. To publish a version, see [Releasing Mentat](docs/releasing.md).
+
+## License
+
+[MIT](LICENSE)

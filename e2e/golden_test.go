@@ -30,7 +30,7 @@ var godogDurationLine = regexp.MustCompile(`(?m)^(?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?
 // happens to sit in internal/steps/metadata.go, not a property of the rendered
 // output. Left raw, adding a comment anywhere above that loop churns this golden —
 // which is exactly what happened when feature 012 documented the registration
-// function, and `make ci` never compiles this lane so nothing caught it until the
+// function, and `task ci` never compiles this lane so nothing caught it until the
 // e2e run.
 //
 // The FILENAME is deliberately kept: registration moving to a different file is a
@@ -52,7 +52,7 @@ func normalizeStdout(b []byte) string {
 // new -v/-vv narration feature never leaks onto stdout. All narration goes to
 // stderr; stdout stays godog/report territory.
 //
-// Two independent proofs run against the live harness (needs make harness-up):
+// Two independent proofs run against the live harness (needs task harness-up):
 //
 //  1. A default-verbosity run's normalized stdout must equal the committed golden
 //     (cmd/mentat/testdata/golden-green.txt) — stdout is byte-stable modulo the

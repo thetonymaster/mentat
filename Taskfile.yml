@@ -1,0 +1,116 @@
+version: '3'
+
+# Run `task --list` to see every task. `task` alone runs tests and lint.
+tasks:
+  default:
+    cmds:
+      - task: test
+      - task: lint
+
+  test:
+    desc: Run the unit tests with the race detector
+    cmds:
+      - go test ./... -race
+
+  cover:
+    desc: Run the tests with the 80% per-package coverage gate
+    cmds:
+      - bash .claude/skills/coverage/coverage.sh ./...
+
+  # Listed as cmds, not deps: deps run in parallel, and test and cover would compete.
+  ci:
+    desc: Run the full local gate (lint, test, cover, example)
+    cmds:
+      - task: lint
+      - task: test
+      - task: cover
+      - task: example
+
+  lint:
+    desc: Run golangci-lint
+    cmds:
+      - golangci-lint run ./...
+
+  # examples/kafkaecho is a SEPARATE Go module, so the root `go test ./...` never
+  # reaches it; this task is what covers it in CI (spec 007 SC-001). The last command
+  # fails if any example .go file imports a module-private (mentat/internal) package:
+  # a grep match is negated to a non-zero exit, and the output names the file:line.
+  # Each command does its own cd: Task ignores `dir` on a single command.
+  example:
+    desc: Build, test and import-lint the standalone example module
+    cmds:
+      - cd examples/kafkaecho && test -z "$(gofmt -l .)" || { echo "gofmt needs formatting:"; gofmt -l .; exit 1; }
+      - cd examples/kafkaecho && go vet ./... && go build ./... && go test ./...
+      - test ! -f examples/kafkaecho/.golangci.yml || (cd examples/kafkaecho && golangci-lint run ./...)
+      - '! grep -rn --include="*.go" "mentat/internal" examples/'
+
+  clean:
+    desc: Remove Go build outputs and coverage files
+    cmds:
+      - go clean ./...
+      - rm -f cover.out coverage.out
+
+  # The capture tools are deterministic, so re-running leaves testdata/traces/ clean.
+  labs:
+    desc: Build the lab SUT binaries and regenerate the committed trace fixtures
+    cmds:
+      - task: researchbot
+      - task: orderflow
+      - task: captures
+
+  # Rebuilt only when a source changes. Sources are every file in the tree, not only
+  # *.go: researchbot embeds scenarios/*.yaml.
+  researchbot:
+    desc: Build bin/researchbot
+    sources: [go.mod, go.sum, 'tracelab/researchbot/**/*']
+    generates: [bin/researchbot]
+    cmds:
+      - go build -o bin/researchbot ./tracelab/researchbot/cmd/researchbot
+
+  orderflow:
+    desc: Build bin/orderflow
+    sources: [go.mod, go.sum, 'tracelab/orderflow/**/*']
+    generates: [bin/orderflow]
+    cmds:
+      - go build -o bin/orderflow ./tracelab/orderflow/cmd/orderflow
+
+  captures:
+    desc: Regenerate the committed trace fixtures
+    cmds:
+      - go run ./tracelab/researchbot/cmd/capture
+      - go run ./tracelab/orderflow/cmd/capture
+
+  harness-up:
+    desc: Build the labs and start Tempo + Collector
+    cmds:
+      - task: labs
+      - docker compose -f deploy/docker-compose.yml up -d
+
+  harness-down:
+    desc: Stop the harness and delete its volumes
+    cmds:
+      - docker compose -f deploy/docker-compose.yml down -v
+
+  smoke:
+    desc: Check that a trace reaches Tempo
+    cmds:
+      - bash deploy/smoke.sh
+
+  release-snapshot:
+    desc: Build the release archives into dist/ without publishing
+    cmds:
+      - go run github.com/goreleaser/goreleaser/v2@v2.20.6 release --snapshot --clean
+
+  version:
+    desc: Print the next version, calculated from the commits since the last tag
+    cmds:
+      - cog bump --auto --dry-run {{.CLI_ARGS}}
+
+  # Commits and tags locally; cog.toml prints the push command that publishes.
+  release:
+    desc: Bump the version, commit the changelog and tag it (does not push)
+    preconditions:
+      - sh: git fetch -q origin main && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+        msg: "HEAD is not origin/main: release from an up-to-date main"
+    cmds:
+      - cog bump --auto {{.CLI_ARGS}}

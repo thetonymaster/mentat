@@ -27,7 +27,7 @@ Constants:
 
 Subdirectories:
 - [cmd](./cmd/EGM.md): the agent binary and the fixture capture command.
-- `scenarios/`: YAML scenario data, embedded at build time. Adding a file there adds a scenario. Run `make captures` to create its fixture, and update the scenario count in `scenarios_test.go`.
+- `scenarios/`: YAML scenario data, embedded at build time. Adding a file there adds a scenario. Run `task captures` to create its fixture, and update the scenario count in `scenarios_test.go`.
 
 ## Invariants
 - A plan needs a scenario name, and each step must have exactly one of `chat` (with a model) or `tool` (with a name).

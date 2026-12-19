@@ -22,7 +22,7 @@ driver echoes its input, and an in-memory bus stands in for the trace backend. T
 
 ## Invariants
 
-- No Go file under `examples/` may contain `mentat/internal`; `make example` fails if
+- No Go file under `examples/` may contain `mentat/internal`; `task example` fails if
   one does.
 - The driver and store must share one `Bus`, or the store never finds the trace.
 - `Driver.Run` returns an error if `RunSpec.RunID` is empty, and publishes the trace
@@ -39,7 +39,7 @@ driver echoes its input, and an in-memory bus stands in for the trace backend. T
 
 ## Verification
 
-- From the repository root: `make example`. It checks formatting, vets, builds, tests
+- From the repository root: `task example`. It checks formatting, vets, builds, tests
   and checks imports. It also runs `golangci-lint` if the module has a `.golangci.yml`;
   it has none.
 - Tests only: `cd examples/kafkaecho && go test ./...`

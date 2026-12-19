@@ -95,7 +95,7 @@ these tests do not mock. If `<name>` doesn't exist yet, that is a prerequisite:
   `wrong_order.yaml`, …). The shell SUT emits `gen_ai.*` spans for it.
 - **Service path (`checkout`/orderflow, http+baggage):** the orderflow microservice
   must produce the behaviour; `testdata/traces/orderflow/<name>.json` is the
-  captured fixture used by unit tests. Requires `make harness-up` (Tempo +
+  captured fixture used by unit tests. Requires `task harness-up` (Tempo +
   Collector) and the orderflow service running.
 
 Adding a SUT scenario or a captured fixture is `tracelab`/scaffolding work —
@@ -104,9 +104,9 @@ route it to `go-coder`. Wiring a brand-new assertion is `new-comparator` work.
 ## Run it (observable reality, not "should pass")
 
 ```
-make harness-up                                   # Tempo + Collector (+ orderflow for service path)
+task harness-up                                   # Tempo + Collector (+ orderflow for service path)
 go test -tags e2e ./e2e/ -run <TestName> -parallel 16 -v
-make harness-down
+task harness-down
 ```
 
 Confirm the new case behaves: a "must go red" case FAILS mentat and prints the
@@ -119,6 +119,6 @@ success from memory.
   top + each `t.Run`, 2-min ctx with a distinct timeout message.
 - The backing SUT scenario (agent yaml or service fixture) exists.
 - For a meta-test: the `reason` substring is copied from real mentat output.
-- `go test -tags e2e ./e2e/` green locally with `make harness-up`.
+- `go test -tags e2e ./e2e/` green locally with `task harness-up`.
 - `gofmt`/`vet`/lint clean; Conventional Commit (`test(e2e): …`), files staged
   individually, no AI attribution.

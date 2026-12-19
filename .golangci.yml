@@ -1,5 +1,5 @@
 # golangci-lint v2 configuration.
-# Pinned to the version CodeRabbit runs (v2.12.2). See `make lint`.
+# Pinned to the version CodeRabbit runs (v2.12.2). See `task lint`.
 version: "2"
 
 linters:

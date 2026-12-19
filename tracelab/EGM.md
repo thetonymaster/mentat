@@ -13,4 +13,4 @@ The packages do not import each other or any other Mentat package. Other code us
 
 ## Verification
 - Run: `go test ./tracelab/...`. It does not reach `eventflow` (run `go test ./...` in that directory) or `triagebot` (run `mix test` there).
-- `make captures` is not a check: it rewrites the committed fixtures. `make labs` and `make harness-up` run it too.
+- `task captures` is not a check: it rewrites the committed fixtures. `task labs` and `task harness-up` run it too.
