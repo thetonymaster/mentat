@@ -38,7 +38,7 @@ Haiku passes nearly all of those, so climb on the hard splits: `hard-train`, `ha
 
 1. `./trace_stats.py save v0` soon after the `v0` climb, because Tempo drops old traces. It exits 1 when a run has no usable trace.
 2. `./trace_stats.py save v1` soon after the `v1` climb
-3. `./trace_stats.py table hard-val v0 v1` prints the means per run.
+3. `./trace_stats.py table val v0 v1` prints the means per run.
 
 It knows only Haiku's prices; add a model to `PRICES` before saving its runs.
 
