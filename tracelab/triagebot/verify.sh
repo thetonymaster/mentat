@@ -29,7 +29,9 @@ case "${TRIAGE_AGENT:-normandy}" in
   normandy) config=mentat.yaml ;;
   langchain) config="$tmp/mentat.yaml" lc=../triagebot-langchain
     { uv sync --frozen --project "$lc" && "$lc/export.sh"; } >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }
-    sed "s|\"\./bin/|\"$lc/bin/|" mentat.yaml >"$config" ;;
+    sed "s|\"\./bin/|\"$lc/bin/|" mentat.yaml >"$config"
+    ! cmp -s mentat.yaml "$config" ||
+      { echo "verify.sh: mentat.yaml has no \"./bin/ path to point at $lc, so this would check the Normandy agent" >&2; exit 1; } ;;
   *) echo "TRIAGE_AGENT: want normandy or langchain, got '$TRIAGE_AGENT'" >&2; exit 2 ;;
 esac
 

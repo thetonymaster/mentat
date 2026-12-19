@@ -22,6 +22,7 @@ import urllib.request
 # Mentat prices every input token at the first rate, cached or not.
 PRICES = {"claude-haiku-5-5": (0.1, 0.01, 0.125, 0.5)}
 TEMPO = os.environ.get("TEMPO_URL", "http://localhost:3200")
+MAX_TRACES = 50  # per run; a climb run has one
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -32,9 +33,11 @@ def get(path):
 
 def spans(run_id):
     query = urllib.parse.quote('{ .test.run.id = "%s" }' % run_id)
-    found = get(f"/api/search?limit=50&q={query}").get("traces") or []
+    found = get(f"/api/search?limit={MAX_TRACES}&q={query}").get("traces") or []
     if not found:
         raise LookupError(f"run {run_id}: no trace in Tempo")
+    if len(found) >= MAX_TRACES:
+        raise LookupError(f"run {run_id}: Tempo returned {len(found)} traces, the search limit, so some may be missing")
     for trace in found:
         body = get("/api/traces/" + trace["traceID"])
         for batch in body.get("batches") or body["resourceSpans"]:

@@ -53,6 +53,7 @@ run() {
     { uv sync --frozen --project "$lc" && "$lc/export.sh"; } >"$dir/build.log" 2>&1 || { cat "$dir/build.log"; exit 1; }
     config="$out/mentat.yaml"
     sed "s|\"\./bin/|\"$lc/bin/|" mentat.yaml >"$config"
+    ! cmp -s mentat.yaml "$config" || die "mentat.yaml has no \"./bin/ path to point at $lc, so this would run the Normandy agent"
   fi
   pin "$dir/exam.sha" "$(cat "${exam[@]}" "$dir/mentat" | digest)" "the test (scenarios, incidents, config or Mentat)"
   pin "$dir/agent.sha" "$({ echo "script=${TRIAGE_SCRIPT:-}"; cat "${agent[@]}"; } | digest)" "the agent"
