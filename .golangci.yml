@@ -1,14 +1,199 @@
 # golangci-lint v2 configuration.
 # Pinned to the version CodeRabbit runs (v2.12.2). See `task lint`.
+#
+# The composition / DI / flat-code linters below encode the `principles` skills
+# (composition, dependency-injection, flat-code) and CLAUDE.md's architecture
+# invariants. Existing violations are listed under "BASELINE" in the exclusions
+# so the gate is red for NEW code only. Burn the baseline down; never add to it.
 version: "2"
 
 linters:
-  # Keep the v2 default set (errcheck, govet, ineffassign, staticcheck, unused)
-  # and add the two linters CodeRabbit flagged.
+  # Keep the v2 default set (errcheck, govet, ineffassign, staticcheck, unused).
   default: standard
   enable:
     - errorlint    # CR finding #9: error wrapping / type-switch correctness.
     - predeclared  # CR finding #12: identifiers shadowing Go builtins.
+    # --- flat code / complexity (principles: flat-code) ---
+    - gocyclo      # cyclomatic complexity per function.
+    - gocognit     # cognitive complexity: weights nesting, the reader's real cost.
+    - nestif       # deeply nested if-chains.
+    - revive       # guard clauses, no else-after-return, depth-3 limit.
+    - funlen       # one job per function.
+    # --- composition / dependency injection (principles: composition, DI) ---
+    - gochecknoinits    # no init() self-registration.
+    - gochecknoglobals  # no package-level mutable state / singletons.
+    - ireturn           # constructors return concrete types; consumers own interfaces.
+    - interfacebloat    # small interfaces.
+    - forbidigo         # env reads only at the composition root (cmd/).
+    - depguard          # no DI containers; import boundaries (invariants 1, 3).
+    - embeddedstructfieldcheck  # embedded fields first and visible (embedding leaks API).
+    - contextcheck      # contexts are threaded, not recreated.
+    - nolintlint        # every //nolint names its linter and says why.
+
+  settings:
+    gocyclo:
+      # Skill guidance: ~10 across languages, gocyclo default 30. 15 is the gate;
+      # 10 is the target once the baseline is burned down. Strict ">": 15 passes.
+      min-complexity: 15
+    gocognit:
+      # flat-code skill: "10–20 is the commonly recommended setting".
+      min-complexity: 20
+    nestif:
+      min-complexity: 5
+    revive:
+      # Listing rules enables ONLY these (not revive's default set).
+      rules:
+        - name: indent-error-flow   # no else after return
+        - name: superfluous-else    # no else after continue/break
+        - name: early-return        # invert to a guard clause
+        - name: max-control-nesting
+          # flat-code skill: depth <= 3 counting the function body as 1.
+          # revive counts only if/for/switch/select, so that is 2 here.
+          arguments: [2]
+    funlen:
+      lines: 80
+      statements: 50
+    interfacebloat:
+      max: 10
+    ireturn:
+      # Constructors must return concrete types. Allowed: error, any, stdlib
+      # interfaces, generic type params and cel-go's own API types.
+      allow: [anon, error, empty, stdlib, generic, 'github\.com/google/cel-go/']
+    depguard:
+      rules:
+        no-di-containers:
+          list-mode: lax
+          deny:
+            - pkg: github.com/google/wire
+              desc: "manual DI at engine.Build only (CLAUDE.md invariant 3)"
+            - pkg: go.uber.org/fx
+              desc: "manual DI at engine.Build only (CLAUDE.md invariant 3)"
+            - pkg: go.uber.org/dig
+              desc: "manual DI at engine.Build only (CLAUDE.md invariant 3)"
+            - pkg: github.com/samber/do
+              desc: "manual DI at engine.Build only (CLAUDE.md invariant 3)"
+        # Invariant 1. Glob note: `**/dir/**/*.go` silently matches nothing for
+        # files directly in dir; use `**/dir/**`.
+        comparator-evidence-only:
+          list-mode: lax
+          files: ["**/internal/comparator/**", "!$test"]
+          deny:
+            - pkg: github.com/thetonymaster/mentat/internal/store
+              desc: "comparators consume Evidence only (invariant 1); take a trace.Trace, not a TraceStore"
+            - pkg: github.com/thetonymaster/mentat/internal/driver
+              desc: "comparators consume Evidence only (invariant 1)"
+            - pkg: github.com/thetonymaster/mentat/internal/correlate
+              desc: "comparators consume Evidence only (invariant 1)"
+            - pkg: github.com/thetonymaster/mentat/internal/engine
+              desc: "engine depends on comparators, not the reverse"
+            - pkg: github.com/thetonymaster/mentat/internal/judge
+              desc: "reach a Judge through core.Judge"
+        # Invariant 3: the engine depends on interfaces; concrete seams are
+        # wired only in its composition-root files.
+        engine-interfaces-only:
+          list-mode: lax
+          files:
+            - "**/internal/engine/*.go"
+            - "!**/internal/engine/build.go"
+            - "!**/internal/engine/check.go"
+            - "!**/internal/engine/correlator.go"
+            - "!**/internal/engine/store.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/thetonymaster/mentat/internal/store
+              desc: "engine depends on core.TraceStore; concrete stores wired only in engine/store.go"
+            - pkg: github.com/thetonymaster/mentat/internal/driver
+              desc: "engine depends on core.Driver; drivers wired only in engine/build.go"
+            - pkg: github.com/thetonymaster/mentat/internal/correlate
+              desc: "engine depends on core.Correlator; wired only in engine/correlator.go"
+            - pkg: github.com/thetonymaster/mentat/internal/judge
+              desc: "judges registered only in engine/build.go and engine/check.go"
+        # IO at the edges: process spawning is the driver, flags are cmd/.
+        exec-only-in-driver:
+          list-mode: lax
+          files: ["**/internal/**", "!**/internal/driver/**", "!$test"]
+          deny:
+            - pkg: os/exec
+              desc: "process spawning is the driver edge; take a core.Driver"
+            - pkg: flag
+              desc: "flag parsing belongs in cmd/; library code takes typed config"
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv)$
+          msg: "read env in cmd/ (composition root) and pass the value in"
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+  exclusions:
+    rules:
+      # ---------------------------------------------------------------------
+      # PERMANENT: principled exceptions. Each says why.
+      # ---------------------------------------------------------------------
+      # Tests: table-driven tests and fixtures are exempt from complexity and
+      # package-state rules; gomock and helpers legitimately return interfaces.
+      - path: _test\.go
+        linters: [gocyclo, gocognit, nestif, revive, funlen, embeddedstructfieldcheck, gochecknoglobals, ireturn, forbidigo, contextcheck]
+      # Composition roots (cmd/) and the lab SUT binaries (tracelab/) are the
+      # edge: they read env, pick implementations and own process lifetime.
+      - path: ^(cmd|tracelab)/
+        linters: [ireturn, forbidigo, gochecknoglobals, contextcheck]
+      # Name-based seam lookups (registry.Driver(scheme), engine.BuildStore...)
+      # must return the interface: the implementation is chosen at runtime.
+      - path: ^internal/(registry|engine)/
+        linters: [ireturn]
+      # Implementation chosen per input, not a constructor.
+      - linters: [ireturn]
+        text: '^(compileMatcher|Compile|parse|guard) returns interface'
+      # Read-only lookup tables, reflect.Type handles and a template.Must.
+      # Never written after package init; stepDefs is the single source of
+      # built-in steps (CLAUDE.md).
+      - linters: [gochecknoglobals]
+        text: '^(knownMacros|flipOp|readOp|predicateMacros|schema|boundaryFields|traceVars|tokenKeys|defaultConcurrency|defaultSettle|verdictSchema|temperatureAcceptingFamilies|disabledThinkingFamilies|htmlTmpl|stepDefs|stringType|docType|errorType|docHandlerType|tableHandlerType|ctxType) is a global variable'
+      # The shell driver builds its child's environment: propagating
+      # OTEL_RESOURCE_ATTRIBUTES is the driver's job (invariant 5).
+      - path: ^internal/driver/shell\.go$
+        linters: [forbidigo]
+        text: 'os\.Getenv'
+
+      # ---------------------------------------------------------------------
+      # BASELINE 2026-12-21: existing debt. Remove an entry when you fix it.
+      # Do not add entries: new code must pass.
+      # ---------------------------------------------------------------------
+      # Complexity: functions over gocyclo 15 / gocognit 20 / nestif 5.
+      - linters: [gocyclo, gocognit]
+        text: 'of func `(dispatch|bindVars|evalClause|\(costFold\)\.foldEmitted|resolve|\(\*correlator\)\.Resolve|ledgerOpen|ledgerContractViolations|applyExtras|\(\*Engine\)\.DriveNInput|clauseToExpectation|parseSpanSpec|Capture|CaptureFixture)` is high'
+      - linters: [gocognit]
+        text: 'of func `(\(SpanSource\)\.evaluate|FormatForest|patternOverlapFindingsWithBudget|InitializerWithBudget|lineMap|\(\*Tempo\)\.DecodePayload)` is high'
+      - path: ^internal/correlate/correlate\.go$
+        linters: [nestif]
+      # Nesting past depth 3 (revive max-control-nesting 2), per file.
+      - path: ^(cmd/mentat/validate|internal/comparator/usage_cost|internal/correlate/(correlate|ledger)|internal/ctl/save|internal/engine/engine|internal/report/ledger|internal/steps/(disjoint|steps)|tracelab/orderflow/capture)\.go$
+        linters: [revive]
+        text: '^max-control-nesting:'
+      # Over 80 lines / 50 statements.
+      - linters: [funlen]
+        text: "^Function '(dispatch|resolve|Resolve|clauseToExpectation)' (is too long|has too many statements)"
+      # Swappable package-level funcs that tests overwrite: real shared state,
+      # blocks t.Parallel. Move to a struct field / option.
+      - path: ^internal/comparator/matchers\.go$
+        linters: [gochecknoglobals]
+        text: '^(compileRegexp|compileSchemaDoc) is a global variable'
+      # Constructors returning core interfaces over unexported impls.
+      # Fix: export the type and return it (public-API decision).
+      - linters: [ireturn]
+        text: '^(NewAggregateCEL|NewBudgets|NewCEL|NewResult|NewRetries|NewSemantic|NewSequence|NewShape|NewHTTP|NewShell|NewClaude) returns interface'
+      - path: ^internal/correlate/correlate\.go$
+        linters: [ireturn]
+        text: '^New returns interface'
+      # Env read below cmd/: pass the API key / HOME in from the composition root.
+      - path: ^internal/(judge/claude|ctl/ctl)\.go$
+        linters: [forbidigo]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
 
 formatters:
   # Make formatting part of the gate.
