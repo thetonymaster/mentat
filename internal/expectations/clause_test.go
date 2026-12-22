@@ -114,3 +114,53 @@ func TestClauseToExpectationFields(t *testing.T) {
 		t.Errorf("Parent = %v, want parent selector", got.Parent)
 	}
 }
+
+// TestClauseToExpectationErrorMessages pins every error clauseToExpectation can
+// return, verbatim, so a refactor cannot reword or reroute one unnoticed.
+func TestClauseToExpectationErrorMessages(t *testing.T) {
+	t.Parallel()
+	fan := func(p, c, n string) *fanoutYAML { return &fanoutYAML{Parent: p, Child: c, Count: n} }
+	const badSel = `shape: predicate "x" missing '=' (want key=value)`
+	tests := []struct {
+		name    string
+		in      clauseYAML
+		wantErr string
+	}{
+		{"no discriminator", clauseYAML{Of: "a=b"}, "clause has no recognized key (want one of exists/absent/child/descendant/fanout)"},
+		{"two discriminators", clauseYAML{Exists: "a=b", Absent: "c=d"}, "clause has multiple keys [exists absent]; exactly one of exists/absent/child/descendant/fanout is allowed"},
+		{"all discriminators", clauseYAML{Exists: "a=b", Absent: "a=b", Child: "a=b", Descendant: "a=b", Fanout: fan("a=b", "a=b", ">=1")}, "clause has multiple keys [exists absent child descendant fanout]; exactly one of exists/absent/child/descendant/fanout is allowed"},
+		{"exists with of", clauseYAML{Exists: "a=b", Of: "c=d"}, "exists clause does not take 'of'"},
+		{"exists bad selector", clauseYAML{Exists: "x"}, "exists selector: " + badSel},
+		{"exists bad count", clauseYAML{Exists: "a=b", Count: ">5"}, `count ">5": must start with ">=" or "=="`},
+		{"absent with of", clauseYAML{Absent: "a=b", Of: "c=d"}, "absent clause does not take 'of'"},
+		{"absent with count", clauseYAML{Absent: "a=b", Count: ">=1"}, "absent clause does not take 'count'"},
+		{"absent bad selector", clauseYAML{Absent: "x"}, "absent selector: " + badSel},
+		{"child with count", clauseYAML{Child: "a=b", Of: "c=d", Count: ">=1"}, "child clause does not take 'count'"},
+		{"descendant with count", clauseYAML{Descendant: "a=b", Of: "c=d", Count: ">=1"}, "descendant clause does not take 'count'"},
+		{"child without of", clauseYAML{Child: "a=b"}, "child clause requires 'of' (the parent selector)"},
+		{"descendant without of", clauseYAML{Descendant: "a=b"}, "descendant clause requires 'of' (the parent selector)"},
+		{"child bad selector", clauseYAML{Child: "x", Of: "c=d"}, "child selector: " + badSel},
+		{"descendant bad selector", clauseYAML{Descendant: "x", Of: "c=d"}, "descendant selector: " + badSel},
+		{"child bad of", clauseYAML{Child: "a=b", Of: "x"}, "of selector: " + badSel},
+		{"fanout with top-level of", clauseYAML{Fanout: fan("a=b", "c=d", ">=1"), Of: "e=f"}, "fanout clause does not take top-level 'of' (use fanout.parent)"},
+		{"fanout with top-level count", clauseYAML{Fanout: fan("a=b", "c=d", ">=1"), Count: ">=1"}, "fanout clause does not take top-level 'count' (use fanout.count)"},
+		{"fanout missing parent", clauseYAML{Fanout: fan("", "c=d", ">=1")}, "fanout requires both 'parent' and 'child'"},
+		{"fanout missing child", clauseYAML{Fanout: fan("a=b", "", ">=1")}, "fanout requires both 'parent' and 'child'"},
+		{"fanout whitespace count", clauseYAML{Fanout: fan("a=b", "c=d", "  ")}, "fanout requires 'count'"},
+		{"fanout bad parent", clauseYAML{Fanout: fan("x", "c=d", ">=1")}, "fanout parent selector: " + badSel},
+		{"fanout bad child", clauseYAML{Fanout: fan("a=b", "x", ">=1")}, "fanout child selector: " + badSel},
+		{"fanout bad count", clauseYAML{Fanout: fan("a=b", "c=d", "==-1")}, `count "==-1": N must be >= 0`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := clauseToExpectation(tt.in)
+			if err == nil {
+				t.Fatalf("clauseToExpectation(%+v) = %+v, want error %q", tt.in, got, tt.wantErr)
+			}
+			if err.Error() != tt.wantErr {
+				t.Errorf("error = %q\n want  %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}

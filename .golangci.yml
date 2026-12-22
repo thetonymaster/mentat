@@ -224,9 +224,6 @@ linters:
       - path: '^internal/engine/engine\.go$'
         linters: [gocyclo, gocognit]
         text: 'of func `(\(\*Engine\)\.DriveNInput)` is high'
-      - path: '^internal/expectations/clause\.go$'
-        linters: [gocyclo, gocognit]
-        text: 'of func `(clauseToExpectation)` is high'
       - path: '^internal/steps/steps\.go$'
         linters: [gocyclo, gocognit]
         text: 'of func `(parseSpanSpec)` is high'
@@ -264,9 +261,6 @@ linters:
       - path: '^internal/config/config\.go$'
         linters: [funlen]
         text: '^Function ''(resolve)'' (is too long|has too many statements)'
-      - path: '^internal/expectations/clause\.go$'
-        linters: [funlen]
-        text: '^Function ''(clauseToExpectation)'' (is too long|has too many statements)'
       # Swappable package-level funcs that tests overwrite: real shared state,
       # blocks t.Parallel. Move to a struct field / option.
       - path: '^internal/comparator/matchers\.go$'
