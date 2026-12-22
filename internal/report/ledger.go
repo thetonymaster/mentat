@@ -88,6 +88,8 @@ func NewBudget(maxUSD float64, pricing core.Pricing) *Budget {
 // slips through after the abort signal cannot mask the original cause — but their
 // completed cost is STILL folded into Spent(), so the accounting never underreports
 // actual usage once the budget has tripped.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func (b *Budget) Add(sr result.ScenarioResult) error {
 	if b.max <= 0 {
 		return nil // unlimited: no accounting, no cost computed (pre-US6 behaviour)
@@ -109,6 +111,8 @@ func (b *Budget) Add(sr result.ScenarioResult) error {
 	}
 	return b.err
 }
+
+//revive:enable:max-control-nesting
 
 // Err returns the retained trip/pricing error (nil until the budget is crossed or a
 // usage cannot be priced). The composition root reads it after the suite to decide the

@@ -25,6 +25,8 @@ type fixtureDoc struct {
 
 // WriteFixture serializes a live trace forest into the Plan-1 fixture schema so it
 // can feed L1 unit tests via store.LoadFixture. Parentage is by index; roots first.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func WriteFixture(tr *trace.Trace, path string) error {
 	if tr == nil {
 		return fmt.Errorf("ctl: WriteFixture: nil trace")
@@ -82,3 +84,5 @@ func WriteFixture(tr *trace.Trace, path string) error {
 	}
 	return nil
 }
+
+//revive:enable:max-control-nesting

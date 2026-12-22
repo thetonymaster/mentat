@@ -95,6 +95,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 // first. Config and expectations load tolerantly: a failure in either is itself a
 // reported finding (No Silent Fallbacks) and the remaining checks continue with
 // what could be resolved.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func runValidate(cfgPath string, paths []string) []steps.Finding {
 	var findings []steps.Finding
 
@@ -184,6 +186,8 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 	// re-sorted, so the output stays one deterministically ordered list.
 	return steps.DedupeSortFindings(append(pre, out...))
 }
+
+//revive:enable:max-control-nesting
 
 // checker is validate's steps.PrecheckEngine: real comparators for CEL
 // precompilation and the loaded patterns for shape resolution. No network seam.
