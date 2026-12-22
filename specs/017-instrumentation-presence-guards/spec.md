@@ -110,9 +110,12 @@ Goals).
     with the same reasons as before 017. Existing error messages are unchanged.
 *   A hermetic L3 test in `make ci` proves that each guard turns a passing
     scenario red. One e2e row proves the same through `mentat run`.
-*   The step reference documents a positive control for partial drift: pair
+*   The step reference documents a positive control: pair
     `the tool "x" is never called` with
-    `a span matching "gen_ai.operation.name=execute_tool" exists`.
+    `a span matching "gen_ai.operation.name=execute_tool" exists`. It detects
+    only the loss of every `execute_tool` span. A rename that leaves at least
+    one correctly named tool span still passes, so partial drift needs a
+    witness (Future Improvements).
 
 ## Non-Goals
 
@@ -179,7 +182,7 @@ These are the residual risks accepted for v1.
 |---|---|---|
 | **Bounded runs.** On a request-scoped target without strict or ledger mode, the span carrying usage (in researchbot, the `invoke_agent` root, which ends last) can arrive after the settle window. | The tokens guard fires intermittently. Today the same run passes intermittently. | The tokens guard text names late arrival as a possible cause. Strict or ledger completeness avoids it. |
 | **A cache hit has no usage span.** | A single run fails its token step. Under `@runs(N)`, one such run fails the whole aggregate expression that reads `tokens`. `runs.filter(...)` cannot exclude the run, because binding fails before the expression is evaluated. | Accepted: a token budget that cannot be checked must not pass. Recorded in the CHANGELOG. |
-| **Partial drift.** | Never-called and at-most steps still pass. | The documented positive control (CUJ 4). Future work: a witness. |
+| **Partial drift.** | Never-called and at-most steps still pass. | The documented positive control catches drift that renames every tool span (CUJ 4). It does not catch one renamed span among correctly named ones. Future work: a witness. |
 | **Raw-selector absence steps stay vacuous.** | `no span matching "…" exists` still passes on an uninstrumented trace. | The same positive control. The selector grammar's missing-attribute rule is unchanged. |
 
 ## Technical Plan (Architecture)
@@ -225,8 +228,10 @@ called before the tool scan at:
 | `cel.go:149`, the `tools` binding | CEL `tools` |
 | `aggregate_cel.go:200`, the `tools` binding | aggregate CEL `r.tools` |
 
-Service mode (`Kind: "service"`) is not guarded, so microservice targets are
-unaffected.
+Service mode (`Kind: "service"`) is not guarded, so service-sequence steps on
+microservice targets are unaffected. A microservice scenario that references
+CEL `tools` or aggregate `r.tools` does change: on a trace with no gen_ai
+operation, those bindings now error instead of yielding an empty list.
 
 The helper is not placed inside `toolSequence`. `report/derive.go:87` calls
 `ToolSequence` on every trace, including traces that are not from agents, and
@@ -430,7 +435,7 @@ reproduce it:
 1.  Copy the tree outside the repo.
 2.  Add a scratch test in `internal/comparator` that calls four comparators on
     the HTTP-only trace (defined under Phases): `budgets` with
-    `MaxTokens: 1000`, `sequence` in tool mode with `Forbidden: ["delete_db"]`,
+    `MaxTokens: IntPtr(1000)`, `sequence` in tool mode with `Forbidden: ["delete_db"]`,
     `sequence` in service mode with the same `Forbidden`, and `retries` with
     `Max: 1`. Run it and record each verdict and error.
 3.  Apply Guard 1 in `tokenSum`, and Guard 2 at its `sequence.go` and
@@ -497,7 +502,7 @@ Terms used in every phase:
         | 3 | `rawAttrTrace(genai.InTokens, "10")` (`:31`) | total 10, no error |
         | 4 | `rawAttrTrace(genai.InTokens, "abc")` | error containing `invalid gen_ai.usage.input_tokens`, and not the tokens guard text |
 
-    *   In `TestBudgetsCompare` (`:242`), add a row: `MaxTokens: 1000` on
+    *   In `TestBudgetsCompare` (`:242`), add a row: `MaxTokens: IntPtr(1000)` on
         `httpOnlyTrace()`, `wantErr: true`.
     *   In `TestTokensInOut` (`:188`), add a row: `httpOnlyTrace()` returns
         in 0, out 0, no error. This pins `TokensInOut` as lenient.
@@ -704,7 +709,7 @@ For each unit:
     | Line | Step | Sentence appended (Go source) |
     |---|---|---|
     | 184 | `the agent calls tools in order:` | ` Errors if no span carries gen_ai.operation.name.` |
-    | 191 | `the tool "…" is never called` | ` Errors if no span carries gen_ai.operation.name; pair it with a span matching \"gen_ai.operation.name=execute_tool\" exists to catch renamed tool spans.` |
+    | 191 | `the tool "…" is never called` | ` Errors if no span carries gen_ai.operation.name; pair it with a span matching \"gen_ai.operation.name=execute_tool\" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.` |
     | 198 | `the tool "…" is called at most N times` | ` Errors if no span carries gen_ai.operation.name.` |
     | 221 | `total tokens are under N` | ` Errors if no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens.` |
 
@@ -737,7 +742,8 @@ For each unit:
     *   the cache-hit failure and its effect on `@runs(N)` aggregates (see
         Risks);
     *   the new message for `the agent calls tools in order:`;
-    *   the positive control for partial drift.
+    *   the positive control, and that it catches only the loss of every
+        `execute_tool` span, not one renamed span among others.
 5.  `internal/comparator/EGM.md` *(modify)*. Add invariants:
     *   The token and tool comparators, and both CEL bindings, return an
         error on a trace without their attribute.
