@@ -591,7 +591,7 @@ in a header value name the header and the placeholder, never the value.
 | `bad-placeholder` | `bad-placeholder: step %q: %q does not start a {{name}} placeholder` |
 | `unused-request-setup` | `unused-request-setup: step %q: no "I send" or "I poll" step follows it` |
 | `status-on-poll` | `status-on-poll: step %q: a poll does not take a declared status; put the expected status in its condition` |
-| `bad-cel` | `bad-cel: step %q: %s`, where `%s` is the compile error or `references trace variable %q` |
+| `bad-cel` | `bad-cel: step %q: %s`, where `%s` is the compile error, `references trace variable %q`, or (captures only) `capture must be a selection such as body.items[0].id` |
 
 **Wiring** (C5):
 
@@ -637,6 +637,11 @@ A pinned run has no static rule. `BeginSession` refuses it at run time.
     body template once, tracking unescaped `"` characters. The scan needs no
     JSON parse, so it also works on a template that is only valid JSON after
     substitution.
+
+    An in-string placeholder preceded by an odd number of backslashes is an
+    error: `call #k: body: {{%s}} follows an unpaired backslash`. Otherwise
+    `"\{{id}}"` with `id` = `n` would send `"\n"`, a newline. An even number
+    (`"\\{{id}}"`) is a literal backslash and is allowed.
 *   **Capture: `I save "<name>" from <CEL>`.** The step evaluates the expression
     over the latest call's output through a new method on the cel comparator in
     `internal/comparator/cel.go`, next to `bindVars`, so variable binding has one
@@ -647,6 +652,14 @@ A pinned run has no static rule. `BeginSession` refuses it at run time.
     *   **Compile:** `internal/cel.CompileValue` accepts a `dyn` or scalar
         result type. `body` is `DynType` (`cel.go:46`), so `body.orderId`
         compiles.
+    *   **Selection only:** a capture expression must be a selection over one
+        output variable: identifiers, field selects (`body.a`), and index
+        operations with a literal key (`body.items[0]`, `body["order-id"]`).
+        Any other operator, function call, conversion (`int(...)`,
+        `double(...)`) or literal value is a `bad-cel` finding:
+        `capture must be a selection such as body.items[0].id`. A capture
+        therefore cannot route a value through a double and convert it
+        back, so the final type check below is sufficient.
     *   **Body decoding:** a capture binds `body` through a new
         `parseBodyExact`, not `parseBody`. `parseBody` stays as it is, because
         it is shared with `the run satisfies` (`cel.go:181-189`).
@@ -661,9 +674,9 @@ A pinned run has no static rule. `BeginSession` refuses it at run time.
         conversion to double.
     *   **Evaluation:** the result must be a string, int, uint or bool, and is
         stored as a string (`strconv.FormatInt` for an int). A double result is
-        an error. A double can only come from a non-integer JSON number or from
-        arithmetic in the expression, and either may already have lost
-        precision, so no rounded value is ever saved.
+        an error. Because captures are selections, a double can only come from
+        a non-integer JSON number, which may already have lost precision, so
+        no rounded value is ever saved.
     *   **Errors.** Each of these is an error in the capture format of §4
         (`call #k: save %q from %s: %v`):
         *   a null, list or map result;
@@ -1280,6 +1293,8 @@ the go-coder agent.
         *   `a b&c` after `?` → `a+b%26c`;
         *   CR or LF in a header value → the §4 line-break error;
         *   `"` and `\` inside a JSON string in a body → `\"` and `\\`;
+        *   `"\{{id}}"` in a body → the unpaired-backslash error;
+            `"\\{{id}}"` with `id` = `n` → `"\\n"`;
         *   a bare `{{` → the §4 placeholder error;
         *   an unknown name → the §4 "is not defined" error.
     *   **Status rule:**
@@ -1382,7 +1397,9 @@ the go-coder agent.
             A capture and a `the run satisfies` step with the same text never
             share an entry.
         *   **`CompileCapture(expr) error`:** compiles with `CompileValue` and
-            rejects any `traceVars` reference.
+            rejects any `traceVars` reference and any expression that is not
+            a selection (§6), by walking the checked AST: only identifier,
+            select and `_[_]` with a literal second argument are allowed.
         *   **`CompilePoll(expr) error`:** compiles as `the run satisfies`
             does, and rejects `traceVars` references.
         *   **`Capture(expr string, out core.Output) (string, error)`:** binds
@@ -1396,12 +1413,16 @@ the go-coder agent.
             *   `{"n": 9223372036854775808}` → error;
             *   `{"n": 1.0000000000000001}` → error;
             *   `{"n": 1.5}` → error;
-            *   `body.n * 2.0` → error (a double result);
+            *   `int(double(body.n))` on `{"n": 9007199254740993}` →
+                rejected at compile as not a selection;
+            *   `body.n * 2.0` → rejected at compile as not a selection;
+            *   `body.items[0].id` and `body["order-id"]` → accepted;
         *   null, list and map results → errors;
         *   a missing key → error;
         *   a body that is not JSON → error;
         *   `tokens` in a capture → rejected as a trace variable;
-        *   the literal `[1, 2]` → rejected as a list.
+        *   the literal `[1, 2]` → rejected at compile as not a selection;
+        *   `body.list` holding `[1, 2]` → rejected at evaluation as a list.
 
 #### 18. `internal/steps/metadata.go`, `internal/steps/chain.go`, `internal/steps/chain_check.go`, `internal/steps/steps.go` (Modify)
 
