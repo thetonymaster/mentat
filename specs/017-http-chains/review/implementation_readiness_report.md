@@ -7,7 +7,7 @@
 *   **Previous reports:**
     *   `implementation_readiness_report.r1.md` (revision 1);
     *   `implementation_readiness_report.r2a.md` (revision 2, first pass);
-    *   `goldfish_review_report.md` (the 34 fixes applied in between).
+    *   `goldfish_review_report.r2a.md` (the 34 fixes applied in between).
 *   **Re-audit cap:** this was the one re-audit Stage 9 allows.
 
 ## Verdict

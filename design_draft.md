@@ -277,7 +277,10 @@ appended **last** as field `[03]` so the existing field ordinals stay put.
     *   regenerate `specs/007-public-extension-api/contracts/public-surface.golden`;
     *   add an `Added` entry in `CHANGELOG.md`.
 
-    The change is additive, so no migration note is needed.
+    **Migration note.** Adding `BaseURL` breaks unkeyed `mentat.HTTP`
+    literals: the old three-value form no longer compiles. Keyed literals are
+    unaffected. The `CHANGELOG.md` entry says so and tells consumers to convert
+    unkeyed literals to keyed fields, as the earlier `Results` entry does.
 
 **Load-time rules.** `url` and `base_url` are trimmed first. The rules are
 checked in table order and the first match is the error. The last row runs
@@ -380,6 +383,12 @@ var ErrSessionResolved = errors.New("engine: session already resolved")
         overwrites `baggage` only when it has a run id and `X-Scenario` only
         when the command carries one (`http.go:56-70`), so without this check
         a user `baggage` header would go out unchanged on an untraced call.
+    *   **Target `baggage`.** The same gap exists for a target that configures
+        a `baggage` header: the driver leaves it in place on an untraced call.
+        `BeginSession` therefore refuses such a target:
+        `engine: target %q: header "Baggage" is reserved for correlation in chain scenarios`.
+        This rule covers `baggage` only; the other reserved names keep the
+        driver's existing behaviour.
     *   **Concurrency slot.** It takes the target's slot only while `drv.Run`
         runs, using `acquireSlot`, the helper shared with `driveOnce` (item 1
         of the plan).
@@ -556,15 +565,19 @@ step. For chain scenarios, these classes are reported:
 | `chain-runs` | A chain scenario whose `@runs` resolves to N > 1 (via `parseRunsTagRaw`). |
 | `drive-after-trace` | A chain send or poll after the first assertion that reads the trace (§3). |
 | `trace-without-traced-call` | An assertion that reads the trace with no earlier chain send, for example after polls only. |
-| `undefined-var` | A `{{name}}` in a chain step's text, docstring or header value, before any capture step saves `name`. |
-| `bad-placeholder` | A `{{` that does not begin a valid `{{name}}` (`name` matches `[A-Za-z_][A-Za-z0-9_]*`). |
+| `undefined-var` | A `{{name}}` in a substituted field (a send or poll path, a header value, a send body docstring) before any capture step saves `name`. A poll condition and a capture expression are CEL, not substituted, so they are not scanned. |
+| `bad-placeholder` | A `{{` in a substituted field that does not begin a valid `{{name}}` (`name` matches `[A-Za-z_][A-Za-z0-9_]*`). |
 | `unused-request-setup` | A setup step that is not followed, with only setup steps in between, by a send or poll. |
 | `status-on-poll` | A status setup step whose consumer is a poll. |
 | `bad-cel` | A capture or poll expression that fails to compile, or that references a trace variable. |
 
 **Messages.** Every chain finding's message starts with its class, so the
 runtime error `scenario-init: <message>` carries it too. `%q` is the step
-text unless named otherwise.
+text unless named otherwise. For a header setup step, the step text in a
+message has its value replaced by `"<redacted>"`
+(`the next request has header "Authorization" set to "<redacted>"`), so no
+finding includes a header value (§8). `undefined-var` and `bad-placeholder`
+in a header value name the header and the placeholder, never the value.
 
 | Class | Message template |
 |---|---|
@@ -614,10 +627,16 @@ A pinned run has no static rule. `BeginSession` refuses it at run time.
 
     | Part | Escaping |
     |---|---|
-    | path, before `?` | `url.PathEscape`, so a `/` or `?` in a value cannot change the route |
+    | path, before `?` | `url.PathEscape`, so a `/` or `?` in a value cannot change the route. A value that is exactly `.` or `..` is an error, because a server that normalizes dot segments would change the route, escaped or not. |
     | path, after `?` | `url.QueryEscape` |
     | header value | a value containing CR or LF is an error |
-    | body | JSON-string escaping (`"`, `\` and control characters), with no quotes added. The author writes the quotes: `"id":"{{id}}"`. A number string escapes to itself, so `"qty":{{n}}` also works. |
+    | body, inside a JSON string | JSON-string escaping (`"`, `\` and control characters), with no quotes added. The author writes the quotes: `"id":"{{id}}"`. |
+    | body, outside a JSON string | the value must be a single JSON scalar literal: a number (JSON number grammar), `true`, `false` or `null`. Anything else is an error, so a value such as `0,true` cannot change the document's structure. `"qty":{{n}}` works when `n` holds `3`. |
+
+    Whether a placeholder sits inside a JSON string is decided by scanning the
+    body template once, tracking unescaped `"` characters. The scan needs no
+    JSON parse, so it also works on a template that is only valid JSON after
+    substitution.
 *   **Capture: `I save "<name>" from <CEL>`.** The step evaluates the expression
     over the latest call's output through a new method on the cel comparator in
     `internal/comparator/cel.go`, next to `bindVars`, so variable binding has one
@@ -628,14 +647,23 @@ A pinned run has no static rule. `BeginSession` refuses it at run time.
     *   **Compile:** `internal/cel.CompileValue` accepts a `dyn` or scalar
         result type. `body` is `DynType` (`cel.go:46`), so `body.orderId`
         compiles.
-    *   **Evaluation:** the result must be a string, int, uint, double or bool,
-        and is stored as a string:
-        *   a double that is a whole number with an absolute value strictly
-            less than 2^53 is formatted with `strconv.FormatFloat(v, 'f', -1, 64)`, so
-            `42.0` becomes `"42"`;
-        *   any other double is an error, so no precision is lost silently;
-        *   the decoder stays as it is, because `parseBody` is shared with
-            `the run satisfies` (`cel.go:181-189`).
+    *   **Body decoding:** a capture binds `body` through a new
+        `parseBodyExact`, not `parseBody`. `parseBody` stays as it is, because
+        it is shared with `the run satisfies` (`cel.go:181-189`).
+        `parseBodyExact` decodes with `json.Decoder.UseNumber` and converts
+        each number from its original text:
+        *   a number whose exact value is an integer that fits in int64 (checked
+            with `big.Rat.SetString` and `IsInt`) becomes an int64, so `42.0`,
+            `1e2` and `9007199254740993` keep their exact value;
+        *   any other number becomes a float64, as today.
+
+        The precision check therefore runs on the original text, before any
+        conversion to double.
+    *   **Evaluation:** the result must be a string, int, uint or bool, and is
+        stored as a string (`strconv.FormatInt` for an int). A double result is
+        an error. A double can only come from a non-integer JSON number or from
+        arithmetic in the expression, and either may already have lost
+        precision, so no rounded value is ever saved.
     *   **Errors.** Each of these is an error in the capture format of §4
         (`call #k: save %q from %s: %v`):
         *   a null, list or map result;
@@ -1028,6 +1056,8 @@ the go-coder agent.
         (017): `http.base_url` and chain steps."
     *   **Content.** Name the new `HTTP.BaseURL` field, and say that an older
         binary rejects configs that use `base_url`.
+    *   **Migration note.** Unkeyed `mentat.HTTP` literals no longer compile;
+        convert them to keyed fields. Keyed literals are unaffected (§1).
     *   **Follow-up.** Item 26 adds the step list to this entry.
 
 #### 6. `internal/engine/session.go` and `internal/engine/session_test.go` (Create)
@@ -1054,6 +1084,9 @@ the go-coder agent.
         *   `Inject` is called exactly once across three `Call`s, and all
             three requests carry the same `test.run.id` baggage;
         *   an `Untraced` call carries no `baggage` header;
+        *   `BeginSession` on a target whose headers set `baggage` (any case)
+            returns the §2 target-baggage error, and the server receives no
+            request;
         *   `Resolve` is called once; a second `Resolve` returns the cached
             result; and a `Call` after `Resolve` returns `ErrSessionResolved`;
         *   a resolve error is cached and returned again;
@@ -1170,9 +1203,11 @@ the go-coder agent.
         (ChainCEL, error)` does the `Comparator("cel")` assertion. It returns
         the §5 hard error on failure.
     *   **Slice 2 classes:** every §5 class except `bad-cel`, with the §5
-        message templates. In slice 2, `undefined-var` checks only send
-        paths, header values and docstrings. Item 18 adds `bad-cel` and
-        extends `undefined-var` to poll paths and capture order.
+        message templates. In slice 2, `undefined-var` and `bad-placeholder`
+        check only send paths, header values and send body docstrings. Item 18 adds `bad-cel` and
+        extends `undefined-var` to poll paths and capture order, still skipping
+        poll conditions, and adds a test that `body.m == "{{ready}}"` in a poll
+        condition is not a finding.
     *   **Failure scope:** `cel` is a built-in that cannot be replaced
         (`build.go:266`), so a `chainCEL` failure is an invariant breach. At
         run time it fails every scenario; `mentat validate` reports it once as
@@ -1239,9 +1274,12 @@ the go-coder agent.
 *   **Proposed Changes**:
     *   **`substitute`:** table-driven per part:
         *   `a/b?c` in a path value before `?` → `a%2Fb%3Fc`;
+        *   `.` and `..` as a path value → error, and no request is sent;
+        *   `3` and `true` outside a JSON string in a body → inserted as is;
+            `0,true` and `abc` there → error;
         *   `a b&c` after `?` → `a+b%26c`;
         *   CR or LF in a header value → the §4 line-break error;
-        *   `"` and `\` in a body → `\"` and `\\`;
+        *   `"` and `\` inside a JSON string in a body → `\"` and `\\`;
         *   a bare `{{` → the §4 placeholder error;
         *   an unknown name → the §4 "is not defined" error.
     *   **Status rule:**
@@ -1255,7 +1293,9 @@ the go-coder agent.
         *   two trace assertions make exactly one;
         *   `the runs satisfy` in a chain makes one.
     *   **Header values:** a header value set through a setup step never
-        appears in any error text.
+        appears in any error text, including the `unused-request-setup`,
+        `chain-target`, `undefined-var` and `bad-placeholder` findings for
+        that step.
     *   **`ChainFindings`:** one case per slice 2 class, run with a `Source`
         that has lines (asserting `Line`) and with `Source{}`. Also a case
         where the cel comparator does not implement `ChainCEL`.
@@ -1346,13 +1386,17 @@ the go-coder agent.
         *   **`CompilePoll(expr) error`:** compiles as `the run satisfies`
             does, and rejects `traceVars` references.
         *   **`Capture(expr string, out core.Output) (string, error)`:** binds
-            through `bindVars` and applies §6's type and number rules.
+            through `bindVars`, with `body` from `parseBodyExact`, and applies
+            §6's type rules.
     *   **Tests:**
         *   `body.orderId` as `"abc"` → `"abc"`; as `42.0` → `"42"`;
         *   body fixtures:
-            *   `{"n": 9007199254740993}` → error;
-            *   `{"n": 9007199254740991}` → `"9007199254740991"`;
+            *   `{"n": 9007199254740993}` → `"9007199254740993"`;
+            *   `{"n": 1e2}` → `"100"`;
+            *   `{"n": 9223372036854775808}` → error;
+            *   `{"n": 1.0000000000000001}` → error;
             *   `{"n": 1.5}` → error;
+            *   `body.n * 2.0` → error (a double result);
         *   null, list and map results → errors;
         *   a missing key → error;
         *   a body that is not JSON → error;

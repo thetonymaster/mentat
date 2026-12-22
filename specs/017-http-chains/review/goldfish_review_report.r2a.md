@@ -5,7 +5,7 @@ Status: resolved (2026-12-21: auto accept; 34 fixes applied, 0 contested, 0 left
 *   **Target:** `specs/017-http-chains/spec.md`, lines 815–1349 (the Detailed
     Implementation Plan). Some fixes also touch the Technical Plan sections
     that the plan cites.
-*   **Source:** [implementation_readiness_report.md](./implementation_readiness_report.md),
+*   **Source:** [implementation_readiness_report.r2a.md](./implementation_readiness_report.r2a.md),
     items R1–R18 and Nits 1–16.
 *   **Suggestions:**
     *   34 items get a PROPOSE FIX: 18 numbered items and 16 nits;
