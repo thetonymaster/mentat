@@ -163,18 +163,16 @@ linters:
       # ---------------------------------------------------------------------
       # Complexity: functions over gocyclo 15 / gocognit 20 / nestif 5.
       - linters: [gocyclo, gocognit]
-        text: 'of func `(dispatch|bindVars|evalClause|\(costFold\)\.foldEmitted|resolve|\(\*correlator\)\.Resolve|ledgerOpen|ledgerContractViolations|applyExtras|\(\*Engine\)\.DriveNInput|clauseToExpectation|parseSpanSpec|Capture|CaptureFixture)` is high'
+        text: 'of func `(dispatch|bindVars|evalClause|\(costFold\)\.foldEmitted|resolve|ledgerOpen|ledgerContractViolations|applyExtras|\(\*Engine\)\.DriveNInput|clauseToExpectation|parseSpanSpec|Capture|CaptureFixture)` is high'
       - linters: [gocognit]
         text: 'of func `(\(SpanSource\)\.evaluate|FormatForest|patternOverlapFindingsWithBudget|InitializerWithBudget|lineMap|\(\*Tempo\)\.DecodePayload)` is high'
-      - path: ^internal/correlate/correlate\.go$
-        linters: [nestif]
       # Nesting past depth 3 (revive max-control-nesting 2), per file.
-      - path: ^(cmd/mentat/validate|internal/comparator/usage_cost|internal/correlate/(correlate|ledger)|internal/ctl/save|internal/engine/engine|internal/report/ledger|internal/steps/(disjoint|steps)|tracelab/orderflow/capture)\.go$
+      - path: ^(cmd/mentat/validate|internal/comparator/usage_cost|internal/correlate/ledger|internal/ctl/save|internal/engine/engine|internal/report/ledger|internal/steps/(disjoint|steps)|tracelab/orderflow/capture)\.go$
         linters: [revive]
         text: '^max-control-nesting:'
       # Over 80 lines / 50 statements.
       - linters: [funlen]
-        text: "^Function '(dispatch|resolve|Resolve|clauseToExpectation)' (is too long|has too many statements)"
+        text: "^Function '(dispatch|resolve|clauseToExpectation)' (is too long|has too many statements)"
       # Swappable package-level funcs that tests overwrite: real shared state,
       # blocks t.Parallel. Move to a struct field / option.
       - path: ^internal/comparator/matchers\.go$
