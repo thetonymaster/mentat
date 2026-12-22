@@ -42,7 +42,7 @@ func (s shell) Run(ctx context.Context, spec core.RunSpec) (core.RunResult, erro
 	// SUT already carries (FR-006): the developer's resource attributes survive and
 	// Mentat wins key collisions so test.run.id correlation stays intact. A malformed
 	// ambient value is a hard error naming the run — never a silent drop (Constitution IV).
-	ambient := os.Getenv("OTEL_RESOURCE_ATTRIBUTES")
+	ambient := os.Getenv("OTEL_RESOURCE_ATTRIBUTES") //nolint:forbidigo // building the child env is the driver's job (invariant 5)
 	ra, err := mergeResourceAttrs(ambient, spec.Tags)
 	if err != nil {
 		return core.RunResult{}, fmt.Errorf("shell: merge OTEL_RESOURCE_ATTRIBUTES for run %q: %w", spec.RunID, err)

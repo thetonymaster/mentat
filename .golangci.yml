@@ -111,14 +111,15 @@ linters:
         # IO at the edges: process spawning is the driver.
         exec-only-in-driver:
           list-mode: lax
-          files: ["**/internal/**", "!**/internal/driver/**", "!$test"]
+          # All library code (root package included); cmd/ and tracelab/ are edges.
+          files: ["$all", "!**/cmd/**", "!**/tracelab/**", "!**/internal/driver/**", "!$test"]
           deny:
             - pkg: os/exec
               desc: "process spawning is the driver edge; take a core.Driver"
-        # Flags are cmd/ only, the driver included.
+        # Flags are cmd/ only: all library code (root package and driver included).
         flag-only-in-cmd:
           list-mode: lax
-          files: ["**/internal/**", "!$test"]
+          files: ["$all", "!**/cmd/**", "!**/tracelab/**", "!$test"]
           deny:
             - pkg: flag
               desc: "flag parsing belongs in cmd/; library code takes typed config"
@@ -146,11 +147,26 @@ linters:
         linters: [ireturn, forbidigo, gochecknoglobals, contextcheck]
       # Name-based seam lookups (registry.Driver(scheme), engine.BuildStore...)
       # must return the interface: the implementation is chosen at runtime.
-      - path: ^internal/(registry|engine)/
+      # Scoped per declaring file so a new constructor there is still checked.
+      - path: '^internal/registry/registry\.go$'
         linters: [ireturn]
+        text: '^(Driver|Comparator|AggregateComparator|Matcher|Reporter) returns interface'
+      - path: '^internal/engine/engine\.go$'
+        linters: [ireturn]
+        text: '^(Comparator|AggregateComparator|Reporter) returns interface'
+      - path: '^internal/engine/store\.go$'
+        linters: [ireturn]
+        text: '^BuildStore returns interface'
+      - path: '^internal/engine/correlator\.go$'
+        linters: [ireturn]
+        text: '^BuildCorrelator returns interface'
       # Implementation chosen per input, not a constructor.
-      - linters: [ireturn]
-        text: '^(compileMatcher|Compile|parse|guard) returns interface'
+      - path: '^internal/comparator/matchers\.go$'
+        linters: [ireturn]
+        text: '^(compileMatcher|Compile) returns interface'
+      - path: '^internal/steps/phrase\.go$'
+        linters: [ireturn]
+        text: '^(parse|guard) returns interface'
       # Read-only lookup tables, reflect.Type handles and a template.Must.
       # Never written after package init; stepDefs is the single source of
       # built-in steps (CLAUDE.md).
@@ -187,11 +203,8 @@ linters:
       - path: '^internal/steps/stepargs\.go$'
         linters: [gochecknoglobals]
         text: '^(docHandlerType|tableHandlerType|ctxType) is a global variable'
-      # The shell driver builds its child's environment: propagating
-      # OTEL_RESOURCE_ATTRIBUTES is the driver's job (invariant 5).
-      - path: ^internal/driver/shell\.go$
-        linters: [forbidigo]
-        text: 'os\.Getenv'
+      # The shell driver's OTEL_RESOURCE_ATTRIBUTES read (invariant 5) carries a
+      # call-site //nolint:forbidigo, so other env reads in shell.go are checked.
 
       # ---------------------------------------------------------------------
       # BASELINE 2026-12-21: existing debt. Remove an entry when you fix it.
