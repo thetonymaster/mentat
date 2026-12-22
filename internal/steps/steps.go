@@ -407,7 +407,7 @@ func (w *world) noErrorSpans() error {
 // Nth). "" => QuantOne (bare). A trailing "call"/"span" word is ignored; leading
 // words: the/first/last/<n>th/every/any.
 //
-//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func parseSpanSpec(slot string) (comparator.Quant, int, error) {
 	f := strings.Fields(slot)
 	if n := len(f); n > 0 && (f[n-1] == "call" || f[n-1] == "span") {
@@ -438,6 +438,8 @@ func parseSpanSpec(slot string) (comparator.Quant, int, error) {
 	}
 	return 0, 0, fmt.Errorf("unrecognized span selector %q", slot)
 }
+
+//revive:enable:max-control-nesting
 
 // verbToMatcher maps a Gherkin matcher verb to a registered matcher name.
 func verbToMatcher(verb string) (string, error) {

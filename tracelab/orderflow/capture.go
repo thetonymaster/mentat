@@ -129,7 +129,7 @@ func Capture(ctx context.Context, scenario string) ([]byte, error) {
 // server spans end on their own goroutine after the handler returns. It honors
 // ctx so a canceled caller stops waiting immediately instead of sleeping ~2s.
 //
-//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func stableSnapshots(ctx context.Context, exp *tracetest.InMemoryExporter) ([]tracetest.SpanStub, error) {
 	last, stable := -1, 0
 	for i := 0; i < 200; i++ { // up to ~2s
@@ -150,6 +150,8 @@ func stableSnapshots(ctx context.Context, exp *tracetest.InMemoryExporter) ([]tr
 	}
 	return exp.GetSpans(), nil
 }
+
+//revive:enable:max-control-nesting
 
 // WriteFixtures captures every scenario into dir/<scenario>.json with a trailing
 // newline for clean diffs.

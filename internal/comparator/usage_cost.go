@@ -111,7 +111,7 @@ func (f costFold) fold(i int) ([]costItem, error) {
 
 // foldEmitted combines span i's emitted cost with the items below it.
 //
-//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem, error) {
 	keys := f.tokens.raw[i].keys()
 	self := costItem{span: i, keys: keys, emitted: true, cost: cost}
@@ -180,6 +180,8 @@ func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem
 	}
 	return append(rest, self), nil
 }
+
+//revive:enable:max-control-nesting
 
 // costAttr parses the emitted cost. ok is false when the attribute is absent.
 func costAttr(s *trace.Span) (float64, bool, error) {

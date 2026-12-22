@@ -253,7 +253,8 @@ linters:
         text: 'of func `(\(\*Tempo\)\.DecodePayload)` is high'
       # Nesting past depth 3 (revive max-control-nesting 2): revive's message
       # does not name the function, so each offender carries a function-level
-      # `//nolint:revive // baseline 2026-12-21 ...` instead of a rule here.
+      # `//revive:disable:max-control-nesting` / `//revive:enable:...` pair
+      # instead of a rule here (scoped to that one rule, unlike //nolint:revive).
       # Over 80 lines / 50 statements.
       - path: '^cmd/mentatctl/main\.go$'
         linters: [funlen]
