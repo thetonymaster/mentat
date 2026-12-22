@@ -95,6 +95,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 // first. Config and expectations load tolerantly: a failure in either is itself a
 // reported finding (No Silent Fallbacks) and the remaining checks continue with
 // what could be resolved.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func runValidate(cfgPath string, paths []string) []steps.Finding {
 	var findings []steps.Finding
 

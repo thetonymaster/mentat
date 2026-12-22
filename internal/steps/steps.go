@@ -406,6 +406,8 @@ func (w *world) noErrorSpans() error {
 // parseSpanSpec maps the captured span-spec slot to a Quant (+1-based index for
 // Nth). "" => QuantOne (bare). A trailing "call"/"span" word is ignored; leading
 // words: the/first/last/<n>th/every/any.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func parseSpanSpec(slot string) (comparator.Quant, int, error) {
 	f := strings.Fields(slot)
 	if n := len(f); n > 0 && (f[n-1] == "call" || f[n-1] == "span") {

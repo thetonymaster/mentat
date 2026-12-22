@@ -110,6 +110,8 @@ func (f costFold) fold(i int) ([]costItem, error) {
 }
 
 // foldEmitted combines span i's emitted cost with the items below it.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func (f costFold) foldEmitted(i int, cost float64, below []costItem) ([]costItem, error) {
 	keys := f.tokens.raw[i].keys()
 	self := costItem{span: i, keys: keys, emitted: true, cost: cost}

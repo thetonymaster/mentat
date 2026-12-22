@@ -88,6 +88,8 @@ func NewBudget(maxUSD float64, pricing core.Pricing) *Budget {
 // slips through after the abort signal cannot mask the original cause — but their
 // completed cost is STILL folded into Spent(), so the accounting never underreports
 // actual usage once the budget has tripped.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func (b *Budget) Add(sr result.ScenarioResult) error {
 	if b.max <= 0 {
 		return nil // unlimited: no accounting, no cost computed (pre-US6 behaviour)

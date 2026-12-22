@@ -108,13 +108,18 @@ linters:
               desc: "engine depends on core.Correlator; wired only in engine/correlator.go"
             - pkg: github.com/thetonymaster/mentat/internal/judge
               desc: "judges registered only in engine/build.go and engine/check.go"
-        # IO at the edges: process spawning is the driver, flags are cmd/.
+        # IO at the edges: process spawning is the driver.
         exec-only-in-driver:
           list-mode: lax
           files: ["**/internal/**", "!**/internal/driver/**", "!$test"]
           deny:
             - pkg: os/exec
               desc: "process spawning is the driver edge; take a core.Driver"
+        # Flags are cmd/ only, the driver included.
+        flag-only-in-cmd:
+          list-mode: lax
+          files: ["**/internal/**", "!$test"]
+          deny:
             - pkg: flag
               desc: "flag parsing belongs in cmd/; library code takes typed config"
     forbidigo:
@@ -149,8 +154,39 @@ linters:
       # Read-only lookup tables, reflect.Type handles and a template.Must.
       # Never written after package init; stepDefs is the single source of
       # built-in steps (CLAUDE.md).
-      - linters: [gochecknoglobals]
-        text: '^(knownMacros|flipOp|readOp|predicateMacros|schema|boundaryFields|traceVars|tokenKeys|defaultConcurrency|defaultSettle|verdictSchema|temperatureAcceptingFamilies|disabledThinkingFamilies|htmlTmpl|stepDefs|stringType|docType|errorType|docHandlerType|tableHandlerType|ctxType) is a global variable'
+      - path: '^internal/cel/aggregate_detail\.go$'
+        linters: [gochecknoglobals]
+        text: '^(knownMacros|flipOp|readOp|predicateMacros) is a global variable'
+      - path: '^internal/cel/cel\.go$'
+        linters: [gochecknoglobals]
+        text: '^(schema) is a global variable'
+      - path: '^internal/comparator/aggregate_cel\.go$'
+        linters: [gochecknoglobals]
+        text: '^(boundaryFields) is a global variable'
+      - path: '^internal/comparator/cel\.go$'
+        linters: [gochecknoglobals]
+        text: '^(traceVars) is a global variable'
+      - path: '^internal/comparator/usage\.go$'
+        linters: [gochecknoglobals]
+        text: '^(tokenKeys) is a global variable'
+      - path: '^internal/config/config\.go$'
+        linters: [gochecknoglobals]
+        text: '^(defaultConcurrency|defaultSettle) is a global variable'
+      - path: '^internal/judge/claude\.go$'
+        linters: [gochecknoglobals]
+        text: '^(verdictSchema|temperatureAcceptingFamilies|disabledThinkingFamilies) is a global variable'
+      - path: '^internal/report/html\.go$'
+        linters: [gochecknoglobals]
+        text: '^(htmlTmpl) is a global variable'
+      - path: '^internal/steps/metadata\.go$'
+        linters: [gochecknoglobals]
+        text: '^(stepDefs) is a global variable'
+      - path: '^internal/steps/phrase\.go$'
+        linters: [gochecknoglobals]
+        text: '^(stringType|docType|errorType) is a global variable'
+      - path: '^internal/steps/stepargs\.go$'
+        linters: [gochecknoglobals]
+        text: '^(docHandlerType|tableHandlerType|ctxType) is a global variable'
       # The shell driver builds its child's environment: propagating
       # OTEL_RESOURCE_ATTRIBUTES is the driver's job (invariant 5).
       - path: ^internal/driver/shell\.go$
@@ -162,32 +198,120 @@ linters:
       # Do not add entries: new code must pass.
       # ---------------------------------------------------------------------
       # Complexity: functions over gocyclo 15 / gocognit 20 / nestif 5.
-      - linters: [gocyclo, gocognit]
-        text: 'of func `(dispatch|bindVars|evalClause|\(costFold\)\.foldEmitted|resolve|ledgerOpen|ledgerContractViolations|applyExtras|\(\*Engine\)\.DriveNInput|clauseToExpectation|parseSpanSpec|Capture|CaptureFixture)` is high'
-      - linters: [gocognit]
-        text: 'of func `(\(SpanSource\)\.evaluate|FormatForest|patternOverlapFindingsWithBudget|InitializerWithBudget|lineMap|\(\*Tempo\)\.DecodePayload)` is high'
-      # Nesting past depth 3 (revive max-control-nesting 2), per file.
-      - path: ^(cmd/mentat/validate|internal/comparator/usage_cost|internal/correlate/ledger|internal/ctl/save|internal/engine/engine|internal/report/ledger|internal/steps/(disjoint|steps)|tracelab/orderflow/capture)\.go$
-        linters: [revive]
-        text: '^max-control-nesting:'
+      # Each rule is scoped to the declaring file so a new function with the
+      # same name elsewhere is still checked.
+      - path: '^cmd/mentatctl/main\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(dispatch)` is high'
+      - path: '^internal/comparator/cel\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(bindVars)` is high'
+      - path: '^internal/comparator/shape\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(evalClause)` is high'
+      - path: '^internal/comparator/usage_cost\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(\(costFold\)\.foldEmitted)` is high'
+      - path: '^internal/config/config\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(resolve)` is high'
+      - path: '^internal/correlate/ledger\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(ledgerOpen|ledgerContractViolations)` is high'
+      - path: '^internal/engine/build\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(applyExtras)` is high'
+      - path: '^internal/engine/engine\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(\(\*Engine\)\.DriveNInput)` is high'
+      - path: '^internal/expectations/clause\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(clauseToExpectation)` is high'
+      - path: '^internal/steps/steps\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(parseSpanSpec)` is high'
+      - path: '^tracelab/orderflow/capture\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(Capture)` is high'
+      - path: '^tracelab/researchbot/capture\.go$'
+        linters: [gocyclo, gocognit]
+        text: 'of func `(CaptureFixture)` is high'
+      - path: '^internal/comparator/result_span\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(SpanSource\)\.evaluate)` is high'
+      - path: '^internal/ctl/format\.go$'
+        linters: [gocognit]
+        text: 'of func `(FormatForest)` is high'
+      - path: '^internal/steps/disjoint\.go$'
+        linters: [gocognit]
+        text: 'of func `(patternOverlapFindingsWithBudget)` is high'
+      - path: '^internal/steps/steps\.go$'
+        linters: [gocognit]
+        text: 'of func `(InitializerWithBudget)` is high'
+      - path: '^internal/steps/suite\.go$'
+        linters: [gocognit]
+        text: 'of func `(lineMap)` is high'
+      - path: '^internal/store/tempo\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*Tempo\)\.DecodePayload)` is high'
+      # Nesting past depth 3 (revive max-control-nesting 2): revive's message
+      # does not name the function, so each offender carries a function-level
+      # `//nolint:revive // baseline 2026-12-21 ...` instead of a rule here.
       # Over 80 lines / 50 statements.
-      - linters: [funlen]
-        text: "^Function '(dispatch|resolve|clauseToExpectation)' (is too long|has too many statements)"
+      - path: '^cmd/mentatctl/main\.go$'
+        linters: [funlen]
+        text: '^Function ''(dispatch)'' (is too long|has too many statements)'
+      - path: '^internal/config/config\.go$'
+        linters: [funlen]
+        text: '^Function ''(resolve)'' (is too long|has too many statements)'
+      - path: '^internal/expectations/clause\.go$'
+        linters: [funlen]
+        text: '^Function ''(clauseToExpectation)'' (is too long|has too many statements)'
       # Swappable package-level funcs that tests overwrite: real shared state,
       # blocks t.Parallel. Move to a struct field / option.
-      - path: ^internal/comparator/matchers\.go$
+      - path: '^internal/comparator/matchers\.go$'
         linters: [gochecknoglobals]
         text: '^(compileRegexp|compileSchemaDoc) is a global variable'
       # Constructors returning core interfaces over unexported impls.
       # Fix: export the type and return it (public-API decision).
-      - linters: [ireturn]
-        text: '^(NewAggregateCEL|NewBudgets|NewCEL|NewResult|NewRetries|NewSemantic|NewSequence|NewShape|NewHTTP|NewShell|NewClaude) returns interface'
-      - path: ^internal/correlate/correlate\.go$
+      - path: '^internal/comparator/aggregate_cel\.go$'
         linters: [ireturn]
-        text: '^New returns interface'
-      # Env read below cmd/: pass the API key / HOME in from the composition root.
-      - path: ^internal/(judge/claude|ctl/ctl)\.go$
-        linters: [forbidigo]
+        text: '^(NewAggregateCEL) returns interface'
+      - path: '^internal/comparator/budgets\.go$'
+        linters: [ireturn]
+        text: '^(NewBudgets) returns interface'
+      - path: '^internal/comparator/cel\.go$'
+        linters: [ireturn]
+        text: '^(NewCEL) returns interface'
+      - path: '^internal/comparator/result\.go$'
+        linters: [ireturn]
+        text: '^(NewResult) returns interface'
+      - path: '^internal/comparator/retries\.go$'
+        linters: [ireturn]
+        text: '^(NewRetries) returns interface'
+      - path: '^internal/comparator/semantic\.go$'
+        linters: [ireturn]
+        text: '^(NewSemantic) returns interface'
+      - path: '^internal/comparator/sequence\.go$'
+        linters: [ireturn]
+        text: '^(NewSequence) returns interface'
+      - path: '^internal/comparator/shape\.go$'
+        linters: [ireturn]
+        text: '^(NewShape) returns interface'
+      - path: '^internal/driver/http\.go$'
+        linters: [ireturn]
+        text: '^(NewHTTP) returns interface'
+      - path: '^internal/driver/shell\.go$'
+        linters: [ireturn]
+        text: '^(NewShell) returns interface'
+      - path: '^internal/judge/claude\.go$'
+        linters: [ireturn]
+        text: '^(NewClaude) returns interface'
+      - path: '^internal/correlate/correlate\.go$'
+        linters: [ireturn]
+        text: '^(New) returns interface'
+      # Env reads below cmd/ (judge API key, ctl HOME) carry call-site
+      # `//nolint:forbidigo` directives, so new reads in those files still fail.
 
 issues:
   max-issues-per-linter: 0

@@ -25,6 +25,8 @@ type fixtureDoc struct {
 
 // WriteFixture serializes a live trace forest into the Plan-1 fixture schema so it
 // can feed L1 unit tests via store.LoadFixture. Parentage is by index; roots first.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func WriteFixture(tr *trace.Trace, path string) error {
 	if tr == nil {
 		return fmt.Errorf("ctl: WriteFixture: nil trace")

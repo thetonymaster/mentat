@@ -286,6 +286,8 @@ func emptyOpSupported(op syntax.EmptyOp) error {
 // different questions: "what can we consume next" (atEnd false) and "can we accept
 // here" (atEnd true). Collapsing them into one closure makes every $-anchored pattern
 // look unsatisfiable.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func (n *nfa) closure(core []uint32, atStart, atEnd bool) map[uint32]bool {
 	seen := make(map[uint32]bool, len(core)*2)
 	out := make(map[uint32]bool, len(core))
@@ -678,6 +680,8 @@ func patternOverlapFindings(labelled []LabelledPattern, src Source) ([]Finding, 
 // it, so one pathological pair cannot consume the whole allowance and silence every pair
 // after it; when the allowance runs out, the remaining pairs are reported undecidable
 // WITHOUT being searched, which costs nothing and still tells the author the truth.
+//
+//nolint:revive // baseline 2026-12-21: control nesting deeper than 3; flatten, then delete this line
 func patternOverlapFindingsWithBudget(labelled []LabelledPattern, src Source, budget int) ([]Finding, error) {
 	var out []Finding
 	remaining := budget
