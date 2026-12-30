@@ -45,5 +45,11 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). GitHub reports `issue_dependencies_summary.blocked_by` (open blockers only, the live gate). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
 - **Frontier query**: list the map's open children (`gh issue list --state open --limit 1000`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
+- **Claim**: the session's first write. Sessions can share one GitHub account, so an assignee alone does not show who claimed a ticket. The earliest claim comment wins:
+  1. Post a claim with a token unique to this session: `gh issue comment <n> --body "Claim: <uuid>"`.
+  2. Read the first claim: `gh api --paginate repos/<owner>/<repo>/issues/<n>/comments --jq '.[] | select(.body | startswith("Claim: ")) | "\(.id) \(.body)"' | head -1`.
+  3. If it holds your token, run `gh issue edit <n> --add-assignee @me` and start work.
+  4. If it holds another token, the ticket is taken. Delete your own claim comment, do not start work, and pick the next ticket on the frontier.
+
+  To give up a ticket you hold, unassign it, then delete your claim comment.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
