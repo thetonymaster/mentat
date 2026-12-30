@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -323,13 +324,17 @@ func parseBodyExact(body []byte) (any, error) {
 }
 
 // exactNumbers replaces each json.Number in v. One that is exactly an int64 becomes it, in
-// any notation; the rest become the nearest float64.
+// any notation; the rest become the nearest float64, or an infinity.
 func exactNumbers(v any) (any, error) {
 	var err error
 	switch v := v.(type) {
 	case json.Number:
-		// First, because it refuses the exponents that would make the exact form huge.
+		// One beyond a double becomes an infinity, which only a capture that selects it
+		// refuses. It never gets to the exact form, which its exponent could make huge.
 		f, err := v.Float64()
+		if math.IsInf(f, 0) {
+			return f, nil
+		}
 		if err != nil {
 			return nil, fmt.Errorf("cel: response body: number %s: %w", v, err)
 		}

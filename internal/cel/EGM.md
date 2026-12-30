@@ -10,7 +10,7 @@ Single run:
 
 - `NewEngine() (*Engine, error)`, `(*Engine).Compile(expr) (*Program, error)`
 - `(*Engine).CompileValue(expr) (*ValueProgram, error)`: the result may have any type. `IsSelection` reports whether the expression only picks a value out of one variable; `Eval` returns nil for null.
-- `(*Program).References() []string` returns the schema variables the expression uses, sorted (a copy).
+- `(*Program).References() []string` returns the schema variables the expression uses, sorted (a copy). A macro variable of the same name, as in `body.xs.exists(cost, cost > 1.0)`, does not count.
 - `(*Program).Eval(vars map[string]any) (bool, error)`
 - `VarStatus`, `VarExitCode`, `VarBody`, `VarBodyText`, `VarAnswer`, `VarTokens`, `VarCost`, `VarLatencyMs`, `VarErrors`, `VarTools`, `VarServices`: variable names shared with the comparator.
 

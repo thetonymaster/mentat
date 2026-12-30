@@ -2,8 +2,9 @@ package cel
 
 import (
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
+	"strings"
 
 	celgo "github.com/google/cel-go/cel"
 	celast "github.com/google/cel-go/common/ast"
@@ -168,37 +169,68 @@ func (e *Engine) check(expr string) (*celgo.Ast, error) {
 // program builds the runnable form of a checked expression, and lists the schema variables
 // it uses.
 func (e *Engine) program(expr string, ast *celgo.Ast) (celgo.Program, []string, error) {
-	refs, err := references(ast, e.declared)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cel: extracting references from %q: %w", expr, err)
-	}
 	prg, err := e.env.Program(ast)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cel: building program for %q: %w", expr, err)
 	}
-	return prg, refs, nil
+	return prg, references(ast, e.declared), nil
 }
 
 // references returns the declared schema variables the expression uses, sorted.
-// It filters the checked AST's reference map to names present in the schema, so
-// operators, macros, and function names are excluded.
-func references(ast *celgo.Ast, declared map[string]bool) ([]string, error) {
-	checked, err := celgo.AstToCheckedExpr(ast)
-	if err != nil {
-		return nil, fmt.Errorf("converting to checked expr: %w", err)
-	}
+func references(ast *celgo.Ast, declared map[string]bool) []string {
 	seen := map[string]bool{}
-	for _, ref := range checked.GetReferenceMap() {
-		if name := ref.GetName(); declared[name] {
+	collectReferences(ast.NativeRep().Expr(), declared, nil, seen)
+	out := slices.AppendSeq(make([]string, 0, len(seen)), maps.Keys(seen))
+	slices.Sort(out)
+	return out
+}
+
+// collectReferences adds to seen the schema variables that x uses. bound holds the names
+// that the macros around x declare: there, such a name means the macro's variable. The
+// checker writes a name with a leading dot where it means the schema's variable anyway.
+func collectReferences(x celast.Expr, declared map[string]bool, bound []string, seen map[string]bool) {
+	walk := func(x celast.Expr, bound []string) { collectReferences(x, declared, bound, seen) }
+	switch x.Kind() {
+	case celast.IdentKind:
+		name, outer := strings.CutPrefix(x.AsIdent(), ".")
+		if declared[name] && (outer || !slices.Contains(bound, name)) {
 			seen[name] = true
 		}
+	case celast.SelectKind:
+		walk(x.AsSelect().Operand(), bound)
+	case celast.CallKind:
+		walk(x.AsCall().Target(), bound) // of no kind, so skipped, in a call without one
+		for _, arg := range x.AsCall().Args() {
+			walk(arg, bound)
+		}
+	case celast.ListKind:
+		for _, el := range x.AsList().Elements() {
+			walk(el, bound)
+		}
+	case celast.MapKind:
+		for _, entry := range x.AsMap().Entries() {
+			walk(entry.AsMapEntry().Key(), bound)
+			walk(entry.AsMapEntry().Value(), bound)
+		}
+	case celast.StructKind:
+		for _, field := range x.AsStruct().Fields() {
+			walk(field.AsStructField().Value(), bound)
+		}
+	case celast.ComprehensionKind:
+		collectMacroReferences(x.AsComprehension(), declared, bound, seen)
 	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out, nil
+}
+
+// collectMacroReferences does the same for a macro such as exists, which declares variables
+// for its loop. Its range and its start value are outside their scope.
+func collectMacroReferences(c celast.ComprehensionExpr, declared map[string]bool, bound []string, seen map[string]bool) {
+	result := append(slices.Clone(bound), c.AccuVar())
+	loop := append(slices.Clone(result), c.IterVar(), c.IterVar2())
+	collectReferences(c.IterRange(), declared, bound, seen)
+	collectReferences(c.AccuInit(), declared, bound, seen)
+	collectReferences(c.LoopCondition(), declared, loop, seen)
+	collectReferences(c.LoopStep(), declared, loop, seen)
+	collectReferences(c.Result(), declared, result, seen)
 }
 
 // References returns the schema variables the expression actually uses (sorted),

@@ -64,6 +64,52 @@ func TestEngineReferences(t *testing.T) {
 	}
 }
 
+// TestReferencesFollowScope: a macro may name its variable like a schema variable. Inside
+// the macro the name then means the macro's variable, and a leading dot the schema's.
+func TestReferencesFollowScope(t *testing.T) {
+	t.Parallel()
+	eng, err := NewEngine()
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	vars := map[string]any{"cost": 0.25, "body": map[string]any{"xs": []any{1.0, 2.0}}}
+	tests := []struct {
+		name, expr string
+		want       []string
+	}{
+		{name: "macro variable", expr: `body.xs.exists(cost, cost > 0.5)`, want: []string{"body"}},
+		{name: "also used outside", expr: `cost < 0.5 && body.xs.exists(cost, cost > 0.5)`, want: []string{"body", "cost"}},
+		{name: "used only after the macro", expr: `body.xs.exists(cost, cost > 0.5) && cost < 0.5`, want: []string{"body", "cost"}},
+		{name: "in the macro's range", expr: `[cost].exists(cost, cost < 0.5)`, want: []string{"cost"}},
+		{name: "leading dot inside the macro", expr: `body.xs.exists(cost, cost > .cost)`, want: []string{"body", "cost"}},
+		{name: "leading dot outside a macro", expr: `.cost < 0.5`, want: []string{"cost"}},
+		{name: "nested macros", expr: `body.xs.all(cost, body.xs.exists(x, x >= cost))`, want: []string{"body"}},
+		{name: "macro with another variable", expr: `body.xs.exists(x, x > cost)`, want: []string{"body", "cost"}},
+		{name: "map and filter", expr: `body.xs.map(cost, cost > 1.5, cost).filter(cost, cost > 1.5).size() == 1`, want: []string{"body"}},
+		{name: "inside list, map and call", expr: `[{"a": cost}].size() == 1 && size([cost]) == 1`, want: []string{"cost"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			prg, err := eng.Compile(tt.expr)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if got := prg.References(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("References() = %v, want %v", got, tt.want)
+			}
+			// The caller binds only the references, so they must be enough to run it.
+			bound := map[string]any{}
+			for _, name := range prg.References() {
+				bound[name] = vars[name]
+			}
+			if ok, err := prg.Eval(bound); err != nil || !ok {
+				t.Errorf("Eval with %v bound = %v, %v; want true", tt.want, ok, err)
+			}
+		})
+	}
+}
+
 func TestEngineEvalUnboundVariable(t *testing.T) {
 	eng, err := NewEngine()
 	if err != nil {
