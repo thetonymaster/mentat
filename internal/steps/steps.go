@@ -114,6 +114,11 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 	// Prepared once: the step-argument agreement check for every built-in row plus
 	// this engine's contributed phrases.
 	stepArgs := newStepArguments(resolved)
+	pats, err := stepPatternsFor(resolved)
+	if err != nil {
+		return nil, err
+	}
+	targets := eng.TargetModes()
 
 	return func(sc *godog.ScenarioContext) {
 		w := &world{eng: eng, col: col, budget: budget, abort: abort}
@@ -152,6 +157,9 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 			}
 			w.n, w.parallel = n, parallel
 			if err := w.precompileScenario(scenario.Steps); err != nil {
+				return ctx, err
+			}
+			if err := precheckChain(eng, pats, targets, scenario); err != nil {
 				return ctx, err
 			}
 			if err := w.precheckShapePatterns(scenario.Steps); err != nil {

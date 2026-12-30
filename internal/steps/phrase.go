@@ -611,19 +611,11 @@ func stepPatternsFor(phrases []contributedPhrase) (StepPatterns, error) {
 // wanting both halves had no way to take them but to resolve twice — the exact shape the
 // paragraph above forbids. Adding one back re-opens it.
 //
-// The ARGUMENT half cannot drift from what Run enforces, because both reach it the same
-// way: resolvePhrases, then newStepArguments — the same two calls scenario init makes
-// (steps.go:101 and :107).
+// Neither half can drift from what Run enforces, because both reach it the same way:
+// resolvePhrases, then newStepArguments and stepPatternsFor — the calls InitializerWithBudget
+// makes. There the patterns only classify steps for the chain pre-check (ChainFindings).
+// godog does the matching at run time: registerSteps hands it the patterns directly.
 //
-// The PATTERN half has no scenario-init counterpart to drift from. godog owns matching at
-// runtime: registerSteps hands it the patterns directly (steps.go:128) and no StepPatterns
-// set is built there at all. So the shared root of the guarantee is resolvePhrases, not
-// stepPatternsFor — whose only caller is this function.
-//
-// Stated at this length because the comment removed here claimed both halves were shared
-// with scenario init, which was false for the pattern half. That is the same defect T073
-// deleted one function over (EnginePhraseArguments claimed a sharing that did not exist),
-// re-introduced in the text written to explain the deletion. Review measured it.
 // # The third derivation: pattern-level overlap (013)
 //
 // Overlap findings are computed HERE, and returned, rather than by a function a caller

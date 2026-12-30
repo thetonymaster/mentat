@@ -20,8 +20,43 @@ import (
 	"github.com/thetonymaster/mentat/internal/trace"
 )
 
-// TestChainIsRefusedAtRunTime covers scenarios that cannot be one HTTP chain. Each must
-// fail for its own reason, and never by sending a request that the scenario did not mean.
+// runUnchecked runs a scenario without the checks made before its first step, which
+// normally stop it, and returns the failure. It is how the refusals of the steps
+// themselves are reached.
+func runUnchecked(t *testing.T, eng *engine.Engine, feature string) string {
+	t.Helper()
+	reason := ""
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			w := &world{eng: eng}
+			registerSteps(sc, w, nil)
+			sc.Before(func(ctx context.Context, s *godog.Scenario) (context.Context, error) {
+				w.ctx = ctx
+				var err error
+				w.n, w.parallel, err = parseRunsTag(s.Tags)
+				return ctx, err
+			})
+			sc.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
+				if err != nil {
+					reason = err.Error()
+				}
+				return ctx, nil
+			})
+		},
+		Options: &godog.Options{
+			Format: "pretty", Output: io.Discard, Strict: true,
+			FeatureContents: []godog.Feature{{Name: "unchecked", Contents: []byte(feature)}},
+		},
+	}
+	if status := suite.Run(); (status == 0) != (reason == "") {
+		t.Fatalf("suite status %d disagrees with the failure %q", status, reason)
+	}
+	return reason
+}
+
+// TestChainIsRefusedAtRunTime covers scenarios that cannot be one HTTP chain, when the
+// pre-check did not stop them. Each must fail for its own reason, and never by sending a
+// request that the scenario did not mean.
 func TestChainIsRefusedAtRunTime(t *testing.T) {
 	t.Parallel()
 	const (
@@ -49,7 +84,7 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 		pin          bool
 		tag          string
 		steps        string
-		wantReason   string
+		wantReason   string // "URL" stands for the address of the system under test
 		wantRequests int64
 	}{
 		{
@@ -105,6 +140,11 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
+			name: "send after the trace was fetched", steps: given + post + "Then no span has status \"ERROR\"\n" + post,
+			wantReason:   `call #2: POST URL/things: engine: session already resolved`,
+			wantRequests: 1,
+		},
+		{
 			name: "existing drive step on a base_url target", steps: given + run,
 			wantReason: `engine: target "api" uses http.base_url; use "I send METHOD \"/path\"" instead`,
 		},
@@ -137,9 +177,9 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 			if tt.pin {
 				h.eng.PinRun("saved")
 			}
-			sr := runOneScenario(t, h.eng, "Feature: chain\n"+tt.tag+"\nScenario: refused\n"+tt.steps)
-			if got := strings.Join(sr.Reasons, "; "); sr.Pass || got != tt.wantReason {
-				t.Errorf("Pass = %v, reasons = %q; want a failure with %q", sr.Pass, got, tt.wantReason)
+			got := runUnchecked(t, h.eng, "Feature: chain\n"+tt.tag+"\nScenario: refused\n"+tt.steps)
+			if want := strings.ReplaceAll(tt.wantReason, "URL", h.url); got != want {
+				t.Errorf("failure = %q, want %q", got, want)
 			}
 			if got := h.requests.Load(); got != tt.wantRequests {
 				t.Errorf("the system under test received %d requests, want %d", got, tt.wantRequests)
@@ -634,6 +674,10 @@ func TestHeaderValuesNeverAppearInErrors(t *testing.T) {
 // static findings, and the failure a run reports for the same feature.
 func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 	t.Parallel()
+	const (
+		given = "Given the service target \"api\"\n"
+		send  = "When I send GET \"/things/7\"\n"
+	)
 	const redacted = `the next request has header \"Authorization\" set to \"<redacted>\"`
 	tests := []struct {
 		name      string
@@ -643,38 +687,48 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 	}{
 		{
 			name:      "surplus argument",
-			steps:     "Given the next request has header \"Authorization\" set to \"s3cret\"\n\"\"\"\nx\n\"\"\"\n",
+			steps:     given + "Given the next request has header \"Authorization\" set to \"s3cret\"\n\"\"\"\nx\n\"\"\"\n" + send,
 			wantClass: "step-argument", want: `step "` + redacted + `" carries a docstring`,
 		},
 		{
 			name:      "stray quote in the value",
-			steps:     "Given the next request has header \"Authorization\" set to \"a\"s3cret\"\n",
+			steps:     given + "Given the next request has header \"Authorization\" set to \"a\"s3cret\"\n" + send,
 			wantClass: "unbound-step", want: `no step matches "` + redacted + `"`,
 		},
 		{
 			name:      "contributed phrase for the same sentence",
-			steps:     "Given the next request has header \"Authorization\" set to \"ambiguous s3cret\"\n",
+			steps:     given + "Given the next request has header \"Authorization\" set to \"ambiguous s3cret\"\n" + send,
 			wantClass: "ambiguous-step", want: `step "` + redacted + `" matches 2 step definitions`,
+		},
+		{
+			name:      "setup step ahead of the target step",
+			steps:     "Given the next request has header \"Authorization\" set to \"s3cret\"\n" + given + send,
+			wantClass: "chain-target", want: `chain-target: step "` + redacted + `": no target step before`,
+		},
+		{
+			name:      "setup step without a send",
+			steps:     given + send + "Given the next request has header \"Authorization\" set to \"s3cret\"\n",
+			wantClass: "unused-request-setup", want: `unused-request-setup: step "` + redacted + `": no "I send"`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			eng := customComparatorEngine(t, withComparator("overlap", &validationComparator{
+			h := newChainHarness(t, nil, withComparator("overlap", &validationComparator{
 				name:    "overlap",
 				phrases: []core.ContributedPhrase{wellFormed(`^the next request has header "Authorization" set to "ambiguous (.+)"$`)},
 			}))
 			feature := "Feature: f\nScenario: s\n" + tt.steps
-			pats, args, _, err := EngineStepChecks(eng)
+			pats, args, _, err := EngineStepChecks(h.eng)
 			if err != nil {
 				t.Fatalf("EngineStepChecks: %v", err)
 			}
-			check := SuiteCheck{Engine: eng, Patterns: pats, Arguments: args}
+			check := SuiteCheck{Engine: h.eng, Patterns: pats, Arguments: args, Targets: map[string]bool{"api": true}, TargetModes: h.eng.TargetModes(), CheckTargets: true}
 			findings := check.Feature(writeFeature(t, t.TempDir(), "f.feature", feature))
 			if len(findings) != 1 || findings[0].Class != tt.wantClass || !strings.HasPrefix(findings[0].Message, tt.want) {
 				t.Errorf("findings = %+v, want one %s that starts with %q", findings, tt.wantClass, tt.want)
 			}
-			if sr := runOneScenario(t, eng, feature); sr.Pass || strings.Contains(strings.Join(sr.Reasons, "; "), "s3cret") {
+			if sr := runOneScenario(t, h.eng, feature); sr.Pass || strings.Contains(strings.Join(sr.Reasons, "; "), "s3cret") {
 				t.Errorf("Pass = %v, reasons = %q; want a failure without the header value", sr.Pass, sr.Reasons)
 			}
 		})

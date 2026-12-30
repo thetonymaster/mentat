@@ -87,7 +87,7 @@ type chainHarness struct {
 
 // newChainHarness serves one route per method and path. Anything else answers 404. edit,
 // when not nil, changes the config before the engine is built.
-func newChainHarness(t *testing.T, edit func(*config.Config)) *chainHarness {
+func newChainHarness(t *testing.T, edit func(*config.Config), opts ...engine.Option) *chainHarness {
 	t.Helper()
 	h := &chainHarness{}
 	st := &recordingStore{traces: map[string]*trace.Trace{}}
@@ -125,7 +125,7 @@ func newChainHarness(t *testing.T, edit func(*config.Config)) *chainHarness {
 	var runs atomic.Int64
 	seqID := func() string { return fmt.Sprintf("r%d", runs.Add(1)) }
 	cor := correlate.New(seqID, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(mustResolve(t, cfg), st, cor)
+	eng, err := engine.Build(mustResolve(t, cfg), st, cor, opts...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
@@ -223,16 +223,17 @@ func TestChainMeta(t *testing.T) {
 			wantRequests: 0,
 		},
 		{
-			name:         "send after the trace was fetched",
-			steps:        []string{post, `Then no span has status "ERROR"`, get},
-			wantReason:   "engine: session already resolved",
-			wantRequests: 1,
+			name:  "(f) drive after trace",
+			steps: []string{post, `Then no span has status "ERROR"`, get},
+			wantReason: `scenario-init: drive-after-trace: step "I send GET \"/things/7\"": ` +
+				`sends a request after step "no span has status \"ERROR\"" read the trace`,
+			wantRequests: 0,
 		},
 		{
-			name:         "send after an expression that reads the trace",
+			name:         "drive after an expression that reads the trace",
 			steps:        []string{post, `Then the run satisfies "errors == 0"`, get},
-			wantReason:   "engine: session already resolved",
-			wantRequests: 1,
+			wantReason:   `scenario-init: drive-after-trace: `,
+			wantRequests: 0,
 		},
 	}
 	for _, tt := range tests {
