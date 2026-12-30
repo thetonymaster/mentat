@@ -232,7 +232,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Budgets",
 		pattern: `^total latency is under (\d+) ms$`,
-		summary: "Asserts the run's wall-clock latency is below the given millisecond ceiling.",
+		summary: "Asserts the run's wall-clock latency is below the given millisecond ceiling. In a chain it runs from the first request to the last span of any work the chain caused.",
 		example: `Then total latency is under 2000 ms`,
 		handler: func(w *world) any { return w.latencyUnder },
 	},
@@ -424,6 +424,26 @@ var stepDefs = []stepDef{
 		example: `Then the run matches shape "research-flow"`,
 		handler: func(w *world) any { return w.matchesShape },
 	},
+
+	// --- chain ---
+	{
+		group:   "Chain",
+		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`,
+		summary: "Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status. All sends of a scenario are one run with one trace, and response checks judge the latest response.",
+		example: `When I send GET "/things/7"`,
+		handler: func(w *world) any { return w.sendRequest },
+		effect:  effectDrive,
+	},
+	{
+		group:   "Chain",
+		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`,
+		summary: "Sends one request with the docstring as its body, and fails on a non-2xx status. It joins the same run as the scenario's other sends.",
+		example: "When I send POST \"/things\" with body:\n  \"\"\"\n  {\"name\": \"a\"}\n  \"\"\"",
+		handler: func(w *world) any { return w.sendRequestDoc },
+		effect:  effectDrive,
+	},
+
+	// --- extend ---
 	{
 		group:   "Extend",
 		pattern: `^the "([^"]+)" comparator is satisfied by:$`,

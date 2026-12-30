@@ -12,7 +12,7 @@ import (
 )
 
 // ambiguousStepText is matched by BOTH probe patterns below and by no built-in
-// stepDefs row (the 40 built-in patterns are pairwise disjoint — see
+// stepDefs row (the built-in patterns are pairwise disjoint — see
 // TestBuiltinStepPatternsArePairwiseDisjoint in metadata_test.go).
 const ambiguousStepText = "the widget is green"
 

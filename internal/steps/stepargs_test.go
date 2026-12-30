@@ -114,7 +114,7 @@ func TestBuiltinStepArgumentsAreDerivedFromHandlerSignatures(t *testing.T) {
 	// Measured from the handler signatures in steps.go at the time of writing. The
 	// numbers are asserted so that ADDING a step with an argument, or changing a
 	// handler's signature, has to be acknowledged here rather than slipping through.
-	for want, n := range map[string]int{"docstring": 9, "data table": 2, "": 29} {
+	for want, n := range map[string]int{"docstring": 10, "data table": 2, "": 30} {
 		if counts[want] != n {
 			t.Errorf("%d rows expect %q, want %d", counts[want], want, n)
 		}

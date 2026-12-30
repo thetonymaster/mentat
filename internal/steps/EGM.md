@@ -4,7 +4,7 @@
 
 Binds Gherkin to the engine. It owns the built-in step table, registers steps with godog for each scenario, binds phrases contributed by custom comparators, and provides the static checks behind `mentat validate` and `mentat.Validate`. Assertions run in [comparator](../comparator/EGM.md) through the engine; outcomes go to [report](../report/EGM.md).
 
-Source map: `metadata.go` step table and registration; `steps.go` handlers and scenario hooks; `phrase.go` contributed phrases; `stepargs.go` docstring and table checks; `precheck.go` findings; `suite.go` feature-file walking; `disjoint.go` pattern overlap.
+Source map: `metadata.go` step table and registration; `steps.go` handlers and scenario hooks; `chain.go` HTTP chain handlers; `phrase.go` contributed phrases; `stepargs.go` docstring and table checks; `precheck.go` findings; `suite.go` feature-file walking; `disjoint.go` pattern overlap.
 
 ## Interface
 
@@ -52,6 +52,8 @@ Scenario execution:
 - Single-run assertion steps are rejected when `@runs(N)` has N above 1. The rejection happens when the step executes, after the N runs have been driven. A single run that fails also fails its `When` step.
 - Steps dedicated to absence, upper bounds, exact counts or aggregates must use `checkSensitive` or pass `sensitive = true`, because a late span could falsify a pass. Custom comparators and contributed phrases always do. `the run satisfies` and `the run matches shape` are not marked sensitive, whatever they assert.
 - Use the captured scenario context, never a new background context.
+- The sends of a scenario are one HTTP chain: one `engine.Session`, begun by the first send. Each response replaces the evidence, without a trace. An assertion fetches the trace through `ensureTrace`, once, and a send after that fails.
+- A send fails on a non-2xx response, on a `{{` in its path or body, under `@runs(N)` with N above 1, and after an existing drive step. Once a chain has begun, a target step and an existing drive step fail. Errors number the call: `call #2: GET <url> returned 404, expected 2xx`.
 - Request-body steps are rejected for configured targets whose adapter is not `http`.
 - With a judge limit set, exceeding it or recording usage that cannot be priced calls `abort`. In `mentat.Run` that cancels scenarios in flight as well as later ones. The verdict of the scenario that tripped it is unchanged.
 - A comparator that parses an expectation to nil without an error fails the step.

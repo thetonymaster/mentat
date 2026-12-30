@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,10 @@ type world struct {
 	// so no new scenario starts a judge call. Both are wired at the composition root.
 	budget *report.Budget
 	abort  context.CancelFunc
+	// sess is the scenario's HTTP chain, created by its first chain drive step and nil in
+	// a scenario without one. calls counts the chain's calls; errors name a call by it.
+	sess  *engine.Session
+	calls int
 }
 
 // Initializer binds the v1 grammar; results go to a discarded collector.
@@ -193,7 +198,18 @@ func tagNames(tags []*messages.PickleTag) []string {
 	return out
 }
 
-func (w *world) target_(name string) error { w.target = name; return nil }
+// errNoTarget is what every drive step returns before a target step ran.
+var errNoTarget = errors.New("no target set; use a Given ... target step first")
+
+func (w *world) target_(name string) error {
+	// A chain sends every request to the target it began on, so a later target step would
+	// be ignored by the sends and believed by the assertions.
+	if w.sess != nil {
+		return fmt.Errorf(`target %q: this scenario already sends its requests to %q; use one target step, before the first "I send" step`, name, w.target)
+	}
+	w.target = name
+	return nil
+}
 
 func (w *world) runScenario(name string) error { return w.drive([]string{"--scenario", name}, "") }
 func (w *world) runPrompt(p string) error      { return w.drive([]string{"--prompt", p}, "") }
@@ -245,7 +261,10 @@ func (w *world) requireBodyAdapter() error {
 
 func (w *world) drive(args []string, input string) error {
 	if w.target == "" {
-		return fmt.Errorf("no target set; use a Given ... target step first")
+		return errNoTarget
+	}
+	if w.sess != nil {
+		return errMixedDrive
 	}
 	n := w.n
 	if n < 1 {
@@ -298,6 +317,9 @@ func (w *world) checkExp(name string, exp core.Expectation, sensitive bool) erro
 	}
 	if w.n > 1 {
 		return fmt.Errorf("single-run step in a @runs(%d) scenario evaluates only the first run; use \"the runs satisfy\" for assertions across all runs", w.n)
+	}
+	if err := w.ensureTrace(); err != nil {
+		return err
 	}
 	v, err := w.eng.Compare(w.ctx, w.target, name, w.ev, exp, sensitive)
 	// Record any judge usage BEFORE the pass/fail branch: a failing semantic verdict
@@ -643,6 +665,9 @@ func (w *world) runsSatisfiesDoc(doc *godog.DocString) error {
 func (w *world) checkRuns(expr string) error {
 	if len(w.evs) == 0 {
 		return fmt.Errorf("the runs satisfy: no runs driven; use a When ... step first")
+	}
+	if err := w.ensureTrace(); err != nil {
+		return err
 	}
 	// The CEL-aggregate assertion is completeness-sensitive (it counts/rates across the
 	// forest), so the engine attaches the bounded-contract qualifier here too.

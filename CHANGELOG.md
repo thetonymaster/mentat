@@ -12,6 +12,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   `http.base_url` instead of `http.url` and `http.method`; each chain step then names its
   own method and path. The two forms are mutually exclusive. In code the new field is
   `HTTP.BaseURL`.
+  - `I send GET "/things/7"` and `I send POST "/things" with body:` send one request each
+    (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`). All sends of a scenario share one run id
+    and one trace, which the first assertion fetches; a send after that is an error.
+    Response checks judge the latest response. A non-2xx response fails the step.
+  - A chain is refused on a target that is not HTTP, has no `base_url`, or is in `strict`
+    completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
+    that also uses an existing drive step. An existing drive step on a `base_url` target
+    is an error.
   - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
     error at load.
   - An HTTP target with neither key now fails with `http.url (one endpoint) or

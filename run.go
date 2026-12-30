@@ -329,7 +329,7 @@ func Run(ctx context.Context, cfg Config, opts ...Option) (Results, error) {
 			// would never run. That is a Constitution IV silent fallback, and it is
 			// why this flag is a PREREQUISITE of contributed phrases rather than an
 			// independent hardening: without phrases the ambiguous branch is
-			// unreachable (the 40 built-in patterns are pairwise disjoint), and with
+			// unreachable (the built-in patterns are pairwise disjoint), and with
 			// them it is one authoring mistake away.
 			//
 			// It costs nothing elsewhere. Strict's other effect is failing UNDEFINED

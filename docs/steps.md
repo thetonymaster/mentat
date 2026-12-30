@@ -134,7 +134,7 @@ Then total cost is under 0.05 USD
 
 #### `^total latency is under (\d+) ms$`
 
-Asserts the run's wall-clock latency is below the given millisecond ceiling.
+Asserts the run's wall-clock latency is below the given millisecond ceiling. In a chain it runs from the first request to the last span of any work the chain caused.
 
 ```gherkin
 Then total latency is under 2000 ms
@@ -373,6 +373,27 @@ Asserts the run matches a named shape pattern loaded from the expectations dir.
 
 ```gherkin
 Then the run matches shape "research-flow"
+```
+
+### Chain
+
+#### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`
+
+Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status. All sends of a scenario are one run with one trace, and response checks judge the latest response.
+
+```gherkin
+When I send GET "/things/7"
+```
+
+#### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`
+
+Sends one request with the docstring as its body, and fails on a non-2xx status. It joins the same run as the scenario's other sends.
+
+```gherkin
+When I send POST "/things" with body:
+  """
+  {"name": "a"}
+  """
 ```
 
 ### Extend

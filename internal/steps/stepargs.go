@@ -128,7 +128,7 @@ func handlerArgumentKind(h any) string {
 // A handler that drifted to `func(s, body string) error` on a one-capture pattern would
 // otherwise be classified argument-free while godog happily fed it the docstring, and
 // every scenario using that step would be rejected. The count test cannot see that drift
-// — the classification stays "" and the totals stay 29 — so the guarantee has to be an
+// — the classification stays "" and the totals do not move — so the guarantee has to be an
 // arity invariant rather than a tally.
 //
 // Enforced by a drift test over every stepDefs row rather than at runtime, which is how
