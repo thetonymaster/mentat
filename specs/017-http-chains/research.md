@@ -3,6 +3,14 @@
 Each mutation proof is logged as `VERIFY: Ran <test> — Result: FAIL|PASS`, under a
 heading for its ticket.
 
+## G5 baseline: eventflow before any chain work
+
+`tracelab/eventflow/verify.sh` ran on 2026-12-30 with the tree and binary at `829973f`
+(`origin/main`), before any 017 code. Full output, with the exit code as its last line:
+[research/verify-baseline.txt](./research/verify-baseline.txt). Ticket #73 compares its
+`orders.feature` lines against this file by status, label and `want` text, not byte for
+byte, because reasons carry measured values.
+
 ## Ticket #66: engine slot refactor
 
 - VERIFY: Ran `go test ./internal/engine/ -race -count=1` before the refactor — Result: PASS
