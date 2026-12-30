@@ -26,6 +26,7 @@ func TestOrderflowBadScenariosAreCaught(t *testing.T) {
 		{"inventory_out trips sequence(service)", "features/meta/orderflow/inventory_out.feature", "sequence failed"},
 		{"payment_decline trips result(status)", "features/meta/orderflow/payment_decline.feature", "result status"},
 		{"slow trips latency budget", "features/meta/orderflow/slow.feature", "run latency"},
+		{"no gen_ai trips the tools guard", "features/meta/orderflow/no_genai_tools.feature", "tool calls not observable"},
 	}
 	for _, c := range cases {
 		c := c
