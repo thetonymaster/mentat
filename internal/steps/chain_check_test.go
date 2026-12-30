@@ -39,7 +39,7 @@ func TestChainCEL(t *testing.T) {
 			t.Parallel()
 			cel, err := chainCEL(tt.eng)
 			if tt.wantErr != "" {
-				if err == nil || err.Error() != tt.wantErr || cel != nil {
+				if err == nil || err.Error() != tt.wantErr || cel.ChainCEL != nil {
 					t.Fatalf("chainCEL = %v, %v; want the error %q", cel, err, tt.wantErr)
 				}
 				return
