@@ -83,7 +83,8 @@ func (b budgets) Compare(_ context.Context, ev core.Evidence, e core.Expectation
 }
 
 // tokenSum returns the run's total gen_ai input+output tokens. It is TokensInOut
-// added up, so budgets, cel and the summary never disagree (§5).
+// added up, so budgets and cel always agree (§5). They also match the summary whenever
+// usage is present; without it tokenSum errors and the summary prints 0.
 //
 // Usage must be present: when no span carries an input or output token attribute the
 // total is unknown, not 0, and that is an error (018). A value of "0" is present.
