@@ -457,7 +457,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Chain",
 		pattern: `^the next request has header "([^"]+)" set to "([^"]*)"$`,
-		summary: "Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.",
+		summary: "Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value, but the console output prints each step as written: put a real token in the target's headers in mentat.yaml, not in a feature file.",
 		example: `And the next request has header "Idempotency-Key" set to "k-1"`,
 		handler: func(w *world) any { return w.queueHeader },
 		effect:  effectSetup,

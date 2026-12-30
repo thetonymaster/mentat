@@ -398,7 +398,7 @@ When I send POST "/things" with body:
 
 #### `^the next request has header "([^"]+)" set to "([^"]*)"$`
 
-Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.
+Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value, but the console output prints each step as written: put a real token in the target's headers in mentat.yaml, not in a feature file.
 
 ```gherkin
 And the next request has header "Idempotency-Key" set to "k-1"
