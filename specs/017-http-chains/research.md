@@ -624,9 +624,158 @@ Mutation proofs, done as for #67. `(d)` and `(g)` are guards of the spec's item 
 - the same mutation, L3
   - VERIFY: Ran `TestChainMeta/an_empty_value` — Result: FAIL (chain_meta_test.go:306: Pass = false, reasons = "call #2: DELETE http://127.0.0.1:PORT/things/ returned 404, expected 2xx; declare it with \"the next response has status 404\""; want )
   - VERIFY: Ran `TestChainMeta/an_empty_value` after the revert — Result: PASS
+- (d) the poll returns success at its deadline, L3
+  - VERIFY: Ran `TestChainMeta/\(d\)` — Result: FAIL (chain_meta_test.go:362: Pass = true, reasons = ""; want a failure containing "call #2: poll GET http://127.0.0.1:PORT/things/7: timed out after 1s (5 attempts); statuses )
+  - VERIFY: Ran `TestChainMeta/\(d\)` after the revert — Result: PASS
+- (g) attempts carry the run id, L3
+  - VERIFY: Ran `TestChainMeta/\(g\)` — Result: FAIL (chain_meta_test.go:359: scenario failed: ["shape failed: expected exactly 1 spans matching {service.name=api}, found 4"])
+  - VERIFY: Ran `TestChainMeta/\(g\)` after the revert — Result: PASS
+- the same mutation, unit
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` — Result: FAIL (poll_test.go:311: requests: PUT /a%20b?q=a+b key="k-1" a="target" baggage="test.run.id=r" PUT /a%20b?q=a+b key="k-1" a="target" baggage="test.run.id=r")
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` after the revert — Result: PASS
+- an attempt that hits the deadline is a transport error
+  - VERIFY: Ran `TestPollTimeIsBounded/a_response` — Result: FAIL (poll_test.go:393: error = call #1: GET http://127.0.0.1:PORT/a: engine: call GET http://127.0.0.1:PORT/a: http: GET http://127.0.0.1:PORT/a for run "": Get "http://127.0.)
+  - VERIFY: Ran `TestPollTimeIsBounded/a_response` after the revert — Result: PASS
+- the attempts have no deadline of their own
+  - VERIFY: Ran `TestPollTimeIsBounded/a_clock` — Result: FAIL (poll_test.go:393: error = call #1: GET http://127.0.0.1:PORT/a: engine: call GET http://127.0.0.1:PORT/a: http: GET http://127.0.0.1:PORT/a for run "": Get "http://127.0.)
+  - VERIFY: Ran `TestPollTimeIsBounded/a_clock` after the revert — Result: PASS
+- the attempts' deadline is a time of the poll's clock
+  - VERIFY: Ran `TestPollStopsAt.*/first` — Result: FAIL (poll_test.go:124: poll: call #1: poll GET http://127.0.0.1:PORT/a: timed out after 0s (1 attempts); statuses seen: none; last response: none FAIL FAIL github.com/thetonym)
+  - VERIFY: Ran `TestPollStopsAt.*/first` after the revert — Result: PASS
+- the run budget does not limit the poll
+  - VERIFY: Ran `TestPollTimeIsBounded/the_run_budget_ends_while` — Result: FAIL (poll_test.go:393: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 407ms (5 attempts); statuses seen: 200 ×4; last response: 200 "{\"s\":0}" want a matc)
+  - VERIFY: Ran `TestPollTimeIsBounded/the_run_budget_ends_while` after the revert — Result: PASS
+- a spent run budget still allows an attempt
+  - VERIFY: Ran `TestPollTimeIsBounded/the_run_budget_is_spent` — Result: FAIL (poll_test.go:393: error = call #2: poll GET http://127.0.0.1:PORT/a: timed out after 0s (1 attempts); statuses seen: none; last response: none want a match of ^call #2: p)
+  - VERIFY: Ran `TestPollTimeIsBounded/the_run_budget_is_spent` after the revert — Result: PASS
+- the wait goes past the deadline
+  - VERIFY: Ran `TestPollFailures/the_last_wait` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1.2s (3 attempts); statuses seen: 200 ×3; last response: 200 "{\"status\":\"pending\")
+  - VERIFY: Ran `TestPollFailures/the_last_wait` after the revert — Result: PASS
+- the wait ignores a cancelled scenario
+  - VERIFY: Ran `TestPollReportsACancelledScenario/while_waiting` — Result: FAIL (poll_test.go:437: the poll ended after 19.002531958s, want it to end with the scenario)
+  - VERIFY: Ran `TestPollReportsACancelledScenario/while_waiting` after the revert — Result: PASS
+- a cancelled scenario is a poll timeout
+  - VERIFY: Ran `TestPollReportsACancelledScenario/during_an_attempt,_by` — Result: FAIL (poll_test.go:434: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 200ms (1 attempts); statuses seen: none; last response: none, want context deadline e)
+  - VERIFY: Ran `TestPollReportsACancelledScenario/during_an_attempt,_by` after the revert — Result: PASS
+- any deadline error is the poll's
+  - VERIFY: Ran `TestADeadlineErrorIsNotAlwaysThePolls` — Result: FAIL (poll_test.go:475: ranOut = true, want false FAIL FAIL github.com/thetonymaster/mentat/internal/steps 0.339s)
+  - VERIFY: Ran `TestADeadlineErrorIsNotAlwaysThePolls` after the revert — Result: PASS
+- a run budget that ends an attempt is a transport error
+  - VERIFY: Ran `TestADeadlineErrorIsNotAlwaysThePolls/the_run_budget` — Result: FAIL (poll_test.go:475: ranOut = false, want true FAIL FAIL github.com/thetonymaster/mentat/internal/steps 0.340s)
+  - VERIFY: Ran `TestADeadlineErrorIsNotAlwaysThePolls/the_run_budget` after the revert — Result: PASS
+- drop the lower limit of every
+  - VERIFY: Ran `TestPollFailures/interval_(below|just)` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (11 attempts); statuses seen: 200 ×10; last response: 200 "{\"status\":\"pending\")
+  - VERIFY: Ran `TestPollFailures/interval_(below|just)` after the revert — Result: PASS
+- the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/a_poll_interval` — Result: FAIL (chain_meta_test.go:362: Pass = true, reasons = ""; want a failure containing "call #1: poll GET /things/7: every 50ms must be at least 100ms and less than within 1s")
+  - VERIFY: Ran `TestChainMeta/a_poll_interval` after the revert — Result: PASS
+- every may be as long as within
+  - VERIFY: Ran `TestPollFailures/interval_as_long` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (1 attempts); statuses seen: 200 ×1; last response: 200 "{\"status\":\"pending\"}")
+  - VERIFY: Ran `TestPollFailures/interval_as_long` after the revert — Result: PASS
+- an evaluation error on a 2xx response is tried again
+  - VERIFY: Ran `TestPollFailures/(missing|2xx)` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (5 attempts); statuses seen: 200 ×4, 404 ×1; last response: 200 "{\"stauts\":\"shi)
+  - VERIFY: Ran `TestPollFailures/(missing|2xx)` after the revert — Result: PASS
+- the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/a_poll_condition` — Result: FAIL (chain_meta_test.go:362: Pass = false, reasons = "call #2: poll GET http://127.0.0.1:PORT/things/7: timed out after 20s (100 attempts); statuses seen: 200 ×100; last respo)
+  - VERIFY: Ran `TestChainMeta/a_poll_condition` after the revert — Result: PASS
+- an evaluation error on a non-2xx response fails
+  - VERIFY: Ran `TestPollStopsAt.*/after_a_404` — Result: FAIL (poll_test.go:124: poll: call #1: GET http://127.0.0.1:PORT/a: cel: response body is not valid JSON: invalid character 'o' in literal null (expecting 'u') FAIL FAIL github)
+  - VERIFY: Ran `TestPollStopsAt.*/after_a_404` after the revert — Result: PASS
+- a poll applies the 2xx rule
+  - VERIFY: Ran `TestPollStopsAt.*/a_non-2xx` — Result: FAIL (poll_test.go:124: poll: call #1: poll GET http://127.0.0.1:PORT/a: timed out after 20s (100 attempts); statuses seen: 200 ×1, 404 ×99; last response: 404 "gone" FAIL FAIL)
+  - VERIFY: Ran `TestPollStopsAt.*/a_non-2xx` after the revert — Result: PASS
+- a declared status is ignored at run time
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/poll_with_a_declared` — Result: FAIL (chain_test.go:226: failure = "", want "call #1: poll GET /things/7: a poll does not take a declared status; put the expected status in its condition")
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/poll_with_a_declared` after the revert — Result: PASS
+- the condition is not checked before the first attempt
+  - VERIFY: Ran `TestPollFailures/condition` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (5 attempts); statuses seen: 404 ×5; last response: 404 "" want call #1: poll GET )
+  - VERIFY: Ran `TestPollFailures/condition` after the revert — Result: PASS
+- queued headers are not sent
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` — Result: FAIL (poll_test.go:311: requests: PUT /a%20b?q=a+b key="" a="target" baggage="" PUT /a%20b?q=a+b key="" a="target" baggage="")
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` after the revert — Result: PASS
+- queued headers stay queued
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` — Result: FAIL (poll_test.go:311: requests: PUT /a%20b?q=a+b key="k-1" a="target" baggage="" PUT /a%20b?q=a+b key="k-1" a="target" baggage="")
+  - VERIFY: Ran `TestPollAttemptsAreUntraced` after the revert — Result: PASS
+- a failed request drops the last response
+  - VERIFY: Ran `TestPollKeepsTheLastResponse` — Result: FAIL (poll_test.go:284: evidence = {RunID:r Trace:<nil> Output:{Stdout: Stderr: ExitCode:0 Status:0 Body:[] Answer:} Failed:true FailureKind:driver FailureMsg:call #1: POST htt)
+  - VERIFY: Ran `TestPollKeepsTheLastResponse` after the revert — Result: PASS
+- statuses are not sorted
+  - VERIFY: Ran `TestPollFailures/timeout` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (5 attempts); statuses seen: 503 ×1, 404 ×2, 200 ×2; last response: 200 "{\"status)
+  - VERIFY: Ran `TestPollFailures/timeout` after the revert — Result: PASS
+- the last body is shown whole
+  - VERIFY: Ran `TestPollFailures/only` — Result: FAIL (poll_test.go:248: error = call #1: poll GET http://127.0.0.1:PORT/a: timed out after 1s (5 attempts); statuses seen: 500 ×5; last response: 500 "xxxxxxxxxxxxxxxxxxxxxxxxx)
+  - VERIFY: Ran `TestPollFailures/only` after the revert — Result: PASS
+- drop status-on-poll
+  - VERIFY: Ran `TestChainFindings/status_step_before_a_poll` — Result: FAIL (chain_check_test.go:369: findings: want:)
+  - VERIFY: Ran `TestChainFindings/status_step_before_a_poll` after the revert — Result: PASS
+- a header before a poll is refused too
+  - VERIFY: Ran `TestChainFindings/status_step_before_a_poll` — Result: FAIL (chain_check_test.go:369: findings: 5 status-on-poll: step "the next response has status 201": a poll does not take a declared status; put the expected status in its condi)
+  - VERIFY: Ran `TestChainFindings/status_step_before_a_poll` after the revert — Result: PASS
+- drop bad-cel for polls
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_end` — Result: FAIL (chain_check_test.go:369: findings: want:)
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_end` after the revert — Result: PASS
+- poll conditions are scanned for placeholders
+  - VERIFY: Ran `TestChainFindings/(valid_chain_with_polls|names_and)` — Result: FAIL (chain_check_test.go:369: findings: 5 undefined-var: step "I poll GET \"/a/{{id}}/{{x\" every 1s within 9s until body.m == \"{{ready}}\" && \"{{\" != \"}}\"": uses {{id}} )
+  - VERIFY: Ran `TestChainFindings/(valid_chain_with_polls|names_and)` after the revert — Result: PASS
+- poll paths are not scanned
+  - VERIFY: Ran `TestChainFindings/names_and_placeholders_of_a_poll` — Result: FAIL (chain_check_test.go:369: findings: want:)
+  - VERIFY: Ran `TestChainFindings/names_and_placeholders_of_a_poll` after the revert — Result: PASS
+- a poll counts as a traced call
+  - VERIFY: Ran `TestChainFindings/trace_assertion_after_polls` — Result: FAIL (chain_check_test.go:369: findings: 8 drive-after-trace: step "I send GET \"/a\"": sends a request after step "no span has status \"ERROR\"" read the trace want:)
+  - VERIFY: Ran `TestChainFindings/trace_assertion_after_polls` after the revert — Result: PASS
+- a trace assertion after polls only is not a reader
+  - VERIFY: Ran `TestChainFindings/trace_assertion_after_polls` — Result: FAIL (chain_check_test.go:369: findings: 7 trace-without-traced-call: step "no span has status \"ERROR\"": reads the trace, but no earlier "I send" step made a traced call want)
+  - VERIFY: Ran `TestChainFindings/trace_assertion_after_polls` after the revert — Result: PASS
+- a poll may follow a trace assertion
+  - VERIFY: Ran `TestChainFindings/poll_after_a_trace` — Result: FAIL (chain_check_test.go:369: findings: want:)
+  - VERIFY: Ran `TestChainFindings/poll_after_a_trace` after the revert — Result: PASS
+- poll conditions may read the trace
+  - VERIFY: Ran `TestCELCompilePoll/trace` — Result: FAIL (cel_test.go:353: CompilePoll error = <nil>, want prefix "references trace variable \"services\"")
+  - VERIFY: Ran `TestCELCompilePoll/trace` after the revert — Result: PASS
+- the poll row forgets effectDrive
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` — Result: FAIL (norun_test.go:328: the row's example returned <nil>)
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` after the revert — Result: PASS
+
+`Intersects` on the new pattern, through `TestBuiltinStepPatternsAreDecidedDisjoint`: 1035
+pairs over 46 patterns decided, 45 of them with the new pattern, none intersecting and none
+refused. The e2e lane passed with the shared harness, and no golden changed.
+
+Choices the spec leaves open:
+
+- Attempts start `every` apart, counted from the start of the previous one. An attempt that
+  takes longer than `every` is followed by the next one at once, never by several. The last
+  wait is cut at the deadline, and no attempt starts at the deadline itself, so `every 200ms
+  within 1s` makes 5 attempts, not ⌊within/every⌋+1 = 6.
+- The run budget is turned into a remaining duration once, when the poll starts, and the
+  shorter of it and `within` counts. The deadline of an attempt is the remaining duration from
+  the real present. The poll's clock may therefore show any date. When the run budget ends the
+  poll, `<elapsed>` is shorter than `within`; the message does not name the budget, because its
+  format is fixed. A budget already spent gives `timed out after 0s (0 attempts)`.
+- With no response at all, the statuses clause reads `statuses seen: none`.
+- `<n> attempts` includes one that the deadline cut, so it can be one more than the statuses add
+  up to.
+- An evaluation error on a 2xx response reads `call #k: GET <url>: <the cel error>`.
+- A deadline error counts as the poll's only once the time of the attempt or of the run budget is
+  over. The HTTP client's own 30s limit gives the same kind of error earlier; that is a
+  transport error. A cancelled scenario, or one whose own deadline passed, gives a call error:
+  `call #k: GET <url>: waiting for the next attempt: context canceled` between attempts.
+- The poll step refuses, before any request and even if the pre-check did not run: a declared
+  status, a duration that does not parse, and a condition that does not compile or reads the
+  trace, as in `call #k: poll GET /a: until status: <error>`. Without the last one, a wrong
+  condition would count as false on every non-2xx response.
+- Durations have no static finding, because §5 gives none a class: a bad one fails at run time.
+- A trace assertion after polls only is `trace-without-traced-call`, and a request after it is
+  `drive-after-trace` as well.
+- `I save` without a response now says `use an "I send" or "I poll" step first`, and a late
+  target step `before the first request`.
 
 Choices that differ from the spec's text:
 
+- The poll lives in `internal/steps/poll.go`, not in `chain.go`, to keep both files focused.
+- Guard (g) polls `GET /orders/7`. The other L3 rows need `GET /things/7` to be shipped at once.
+- `InitializerWithBudget` had a lint exemption for its complexity, by name. Its body moved to
+  `initializer`, so the recording of the result became a method of its own and the exemption
+  was removed.
 - A finished path segment before `?` that is empty because of a placeholder is an error, like
   `.` and `..`: `path part: the segment "{{id}}" becomes "", which a server may resolve to
   another path`. With an empty `id`, `DELETE /things/{{id}}` would otherwise reach the route
