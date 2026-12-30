@@ -473,6 +473,9 @@ dev/test infrastructure only.
 - **Own Go engine; Tempo behind a pluggable `TraceStore`; Tracetest optional.**
   Tracetest has no Go SDK or plugin interface; TraceQL is stronger for structure;
   sequence/semantic are ours regardless. (Section 3.)
+
+  > 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
+
 - **Generic driver + adapters; external SUT.** Maximizes reuse as a framework;
   users register adapters. A deterministic fake-agent fixture covers our own tests.
 - **Hybrid authoring.** Inline Gherkin for common cases, sidecar YAML for complex
@@ -501,8 +504,6 @@ dev/test infrastructure only.
 - **Concurrency: parallel scheduler + smart per-adapter per-target caps** (agents
   serial, microservices parallel). Safe because each run is uniquely tagged via
   baggage. (Section 4.1.)
-
-> 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
 
 ## 15. Naming & identifiers (decided)
 
