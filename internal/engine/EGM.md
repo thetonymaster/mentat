@@ -1,7 +1,7 @@
 # engine
 
 ## Overview
-The composition root and run lifecycle. It wires the built-in and custom seams together, drives the system under test, resolves its trace into `core.Evidence`, and invokes comparators. Wiring is in [`build.go`](build.go), [`store.go`](store.go) and [`correlator.go`](correlator.go); [`check.go`](check.go) holds the checks for callers that build no engine; the lifecycle is in [`engine.go`](engine.go).
+The composition root and run lifecycle. It wires the built-in and custom seams together, drives the system under test, resolves its trace into `core.Evidence`, and invokes comparators. Wiring is in [`build.go`](build.go), [`store.go`](store.go) and [`correlator.go`](correlator.go); [`check.go`](check.go) holds the checks for callers that build no engine; the lifecycle is in [`engine.go`](engine.go), and runs made of several HTTP requests are in [`session.go`](session.go).
 
 ## Interface
 
@@ -18,6 +18,13 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 - Judging: `Compare`, `Aggregate`
 - Lookups: `Comparator`, `Comparators`, `AggregateComparator`, `Reporter`, `Reporters`, `Adapter`, `ShapePattern`, `Pricing`
 - `ContributedPhrases() []PhraseBinding`: each comparator-contributed Gherkin phrase with its comparator's name
+- `BeginSession(ctx, target) (*Session, error)`, `TargetModes()`
+
+**Sessions** (HTTP chains: several requests, one run)
+- `Session`: `RunID`, `URL(path)`, `Deadline`, `Call(ctx, Request) (core.Output, error)`, `Resolve(ctx) (*trace.Trace, error)`
+- `Request`: `Method`, `Path`, `Headers`, `Body`, `Untraced`
+- `TargetModes(cfg) map[string]TargetMode`: per target, its adapter, whether it has `http.base_url` and whether it is `strict`
+- `ErrSessionResolved`
 
 **Built-ins registered**
 - Drivers: `shell`, `http`. Stores: `tempo`, `file`. Judge: `claude`. Reporters: `json`, `html`, `junit`.
@@ -38,6 +45,9 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 - **The per-target slot covers the driver call only.** It is released before trace resolution, which has its own limit of 8 per engine.
 - **The run budget covers waiting for a slot, driving and resolving together.**
 - **`Drive` and `DriveN` report failures differently.** `Drive` returns an error. `DriveN` and `DriveNInput` record a driver or resolve failure as `Evidence` with `Failed` set and continue, so check each `Evidence`. They return an error for `n < 1`, for an unknown target, for a resolve failure on a pinned engine, or when the context is found cancelled before a run starts or after a parallel batch.
+- **A `Session` has one run id and one trace fetch.** `BeginSession` issues the id; `Resolve` caches its trace or error, and `Call` fails with `ErrSessionResolved` afterwards. The run budget counts from `BeginSession` and covers every call and the fetch; the slot is held only during each call.
+- **`BeginSession` refuses** a target that is unknown, is not `http`, has no `http.base_url`, is `strict`, or sets a `baggage` header, and refuses any chain on a pinned engine. The single-drive methods refuse a `base_url` target.
+- **`Call` returns a non-2xx response as an output, not an error.** It refuses the request headers `baggage`, `traceparent`, `tracestate` and `X-Scenario`. An `Untraced` call carries no run id.
 - **`PinRun` must be called before any concurrent use.** A pinned engine never runs the target, returns evidence without driver `Output`, and rejects `n > 1`.
 - **The engine, not the comparator, adds completeness qualifiers.** `Compare` and `Aggregate` add one when the assertion is marked sensitive and the engine is not pinned, and either the target uses `ledger` mode (the ledger qualifier, on any adapter, and only when no sample of an aggregate failed to resolve) or it uses `http` in `settle` mode (the ingestion-window qualifier).
 - **`OTEL_EXPORTER_OTLP_ENDPOINT` is passed to the target only when configured**, so an empty setting does not override the ambient value.
@@ -47,7 +57,7 @@ The composition root and run lifecycle. It wires the built-in and custom seams t
 - `Build` reads sidecar expectation files from the `cfg.Expectations` path. A blank or missing directory is not an error, so a mistyped path passes `Build`. `BuildStore` reads the fixture directory when the store is `file`.
 - `CheckConfig` performs no I/O and calls no store or judge factory.
 - `DriveNInput` starts one goroutine per run when `parallel` is true and waits for all of them.
-- Logs through the injected logger; silent by default.
+- Logs through the injected logger; silent by default. Each session call logs `chain.call`, never with header values.
 
 ## Verification
 - Run: `go test ./internal/engine/...`
