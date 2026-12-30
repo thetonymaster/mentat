@@ -225,7 +225,7 @@ and `mentatctl` output (`internal/ctl/format.go:22`). It stays lenient, like
 A value of `"0"` counts as present. The guard asks whether the attribute is
 there, not whether the total is non-zero.
 
-### Guard 2: gen_ai operation presence, at five call sites
+### Guard 2: gen_ai operation presence, at four call sites
 
 A private helper in the comparator package returns the tools guard error when
 no span in the trace has a non-empty `gen_ai.operation.name` attribute. It is
@@ -369,7 +369,7 @@ One guard inside the shared tool scan.
 *   **Pros**: One call site.
 *   **Cons**: `report/derive.go:87` calls the scan on every trace. A guard there
     would make reports error on microservice targets.
-*   **Reason for Rejection**: The guard goes at the five call sites that make
+*   **Reason for Rejection**: The guard goes at the four call sites that make
     claims about tools.
 
 ### Alternative E: Cross-check `gen_ai.response.finish_reasons`
