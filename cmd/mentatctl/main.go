@@ -15,6 +15,7 @@ import (
 	"github.com/thetonymaster/mentat/internal/core"
 	"github.com/thetonymaster/mentat/internal/ctl"
 	"github.com/thetonymaster/mentat/internal/engine"
+	"github.com/thetonymaster/mentat/internal/trace"
 )
 
 func main() {
@@ -23,7 +24,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: mentatctl <agent|service> <run|trace|tools|services|replay|diff> [flags]")
 		os.Exit(2)
 	}
-	if err := dispatch(domain, sub, rest); err != nil {
+	if err := dispatch(domain, sub, rest, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "mentatctl:", err)
 		os.Exit(1)
 	}
@@ -189,18 +190,16 @@ func checkFlags(sub string, fs *flag.FlagSet, timeout time.Duration) error {
 	return nil
 }
 
-func dispatch(domain, sub string, rest []string) error {
+func dispatch(domain, sub string, rest []string, stdout io.Writer) error {
 	if err := checkDomainVerb(domain, sub); err != nil {
 		return err
 	}
-	ctx := context.Background()
 	fs := flag.NewFlagSet(sub, flag.ExitOnError)
 	f := bindRunFlags(fs)
 	_ = fs.Parse(rest)
 	if err := checkFlags(sub, fs, *f.timeout); err != nil {
 		return err
 	}
-	args := fs.Args()
 
 	// Verbosity flags map to a stderr slog handler (discard by default, SC-005);
 	// the logger and the store endpoint are injected into the seams here.
@@ -210,96 +209,118 @@ func dispatch(domain, sub string, rest []string) error {
 	if err != nil {
 		return err
 	}
-
-	idArg := func() (string, error) {
-		if *f.last {
-			return ctl.ReadLast()
-		}
-		if len(args) == 0 {
-			return "", fmt.Errorf("%s: need a run id (or --last)", sub)
-		}
-		return args[0], nil
+	ctx := context.Background()
+	c := &command{
+		domain: domain, sub: sub, args: fs.Args(), f: f,
+		logger: logger, cfg: cfg, st: st, cor: cor, stdout: stdout,
 	}
 
 	switch sub {
 	case "run":
-		prompt, err := resolvePrompt(*f.prompt, *f.promptFile, os.Stdin)
-		if err != nil {
-			return err
-		}
-		eng, err := engine.Build(cfg, st, cor, engine.WithLogger(logger))
-		if err != nil {
-			return err
-		}
-		runCtx := ctx
-		if *f.timeout > 0 {
-			var cancel context.CancelFunc
-			runCtx, cancel = context.WithTimeout(ctx, *f.timeout)
-			defer cancel()
-		}
-		opts := ctl.RunOpts{Target: *f.target, Scenario: *f.scenario, Prompt: prompt, JSON: *f.asJSON, Quiet: *f.quiet, Save: *f.save, Output: *f.output}
-		ev, err := ctl.Run(runCtx, eng, opts, os.Stdout)
-		if err != nil {
-			return timeoutErr(*f.timeout, runCtx.Err(), err)
-		}
-		if *f.save != "" {
-			return ctl.WriteFixture(ev.Trace, *f.save)
-		}
-		return nil
+		return c.run(ctx)
 	case "trace":
-		id, err := idArg()
-		if err != nil {
-			return err
-		}
-		tr, err := ctl.Resolve(ctx, cor, st, id)
-		if err != nil {
-			return err
-		}
-		return ctl.FormatForest(tr, os.Stdout)
+		return c.show(ctx, ctl.FormatForest)
 	case "tools":
-		id, err := idArg()
-		if err != nil {
-			return err
-		}
-		tr, err := ctl.Resolve(ctx, cor, st, id)
-		if err != nil {
-			return err
-		}
-		return ctl.FormatTools(tr, os.Stdout)
+		return c.show(ctx, ctl.FormatTools)
 	case "services":
-		id, err := idArg()
-		if err != nil {
-			return err
-		}
-		tr, err := ctl.Resolve(ctx, cor, st, id)
-		if err != nil {
-			return err
-		}
-		return ctl.FormatServices(tr, os.Stdout)
+		return c.show(ctx, ctl.FormatServices)
 	case "replay":
-		id, err := idArg()
-		if err != nil {
-			return err
-		}
-		if *f.feature == "" {
-			return fmt.Errorf("replay: --feature is required to re-evaluate a run")
-		}
-		eng, err := engine.Build(cfg, st, cor, engine.WithLogger(logger))
-		if err != nil {
-			return err
-		}
-		return ctl.ReplayFeature(ctx, eng, id, *f.feature, "", os.Stdout)
+		return c.replay(ctx)
 	case "diff":
-		if len(args) < 2 {
-			return fmt.Errorf("diff: need two run ids")
-		}
-		if domain == "service" {
-			return ctl.DiffServices(ctx, cor, st, args[0], args[1], os.Stdout)
-		}
-		return ctl.Diff(ctx, cor, st, args[0], args[1], os.Stdout)
+		return c.diff(ctx)
 	default:
 		return fmt.Errorf("unknown subcommand %q", sub)
 	}
+}
+
+// command is one parsed mentatctl invocation with its seams wired: what every
+// verb needs, built once by dispatch.
+type command struct {
+	domain, sub string
+	args        []string // positional args left after flag parsing
+	f           *runFlags
+	logger      *slog.Logger
+	cfg         config.Resolved
+	st          core.TraceStore
+	cor         core.Correlator
+	stdout      io.Writer
+}
+
+// idArg is the run id a verb acts on: the most recent run with --last,
+// otherwise the first positional argument.
+func (c *command) idArg() (string, error) {
+	if *c.f.last {
+		return ctl.ReadLast()
+	}
+	if len(c.args) == 0 {
+		return "", fmt.Errorf("%s: need a run id (or --last)", c.sub)
+	}
+	return c.args[0], nil
+}
+
+func (c *command) run(ctx context.Context) error {
+	prompt, err := resolvePrompt(*c.f.prompt, *c.f.promptFile, os.Stdin)
+	if err != nil {
+		return err
+	}
+	eng, err := engine.Build(c.cfg, c.st, c.cor, engine.WithLogger(c.logger))
+	if err != nil {
+		return err
+	}
+	runCtx := ctx
+	if *c.f.timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, *c.f.timeout)
+		defer cancel()
+	}
+	f := c.f
+	opts := ctl.RunOpts{Target: *f.target, Scenario: *f.scenario, Prompt: prompt, JSON: *f.asJSON, Quiet: *f.quiet, Save: *f.save, Output: *f.output}
+	ev, err := ctl.Run(runCtx, eng, opts, c.stdout)
+	if err != nil {
+		return timeoutErr(*f.timeout, runCtx.Err(), err)
+	}
+	if *f.save != "" {
+		return ctl.WriteFixture(ev.Trace, *f.save)
+	}
+	return nil
+}
+
+// show resolves the run and prints it with format (trace, tools, services).
+func (c *command) show(ctx context.Context, format func(*trace.Trace, io.Writer) error) error {
+	id, err := c.idArg()
+	if err != nil {
+		return err
+	}
+	tr, err := ctl.Resolve(ctx, c.cor, c.st, id)
+	if err != nil {
+		return err
+	}
+	return format(tr, c.stdout)
+}
+
+func (c *command) replay(ctx context.Context) error {
+	id, err := c.idArg()
+	if err != nil {
+		return err
+	}
+	if *c.f.feature == "" {
+		return fmt.Errorf("replay: --feature is required to re-evaluate a run")
+	}
+	eng, err := engine.Build(c.cfg, c.st, c.cor, engine.WithLogger(c.logger))
+	if err != nil {
+		return err
+	}
+	return ctl.ReplayFeature(ctx, eng, id, *c.f.feature, "", c.stdout)
+}
+
+func (c *command) diff(ctx context.Context) error {
+	if len(c.args) < 2 {
+		return fmt.Errorf("diff: need two run ids")
+	}
+	if c.domain == "service" {
+		return ctl.DiffServices(ctx, c.cor, c.st, c.args[0], c.args[1], c.stdout)
+	}
+	return ctl.Diff(ctx, c.cor, c.st, c.args[0], c.args[1], c.stdout)
 }
 
 func deps(cfgPath string, logger *slog.Logger) (config.Resolved, core.TraceStore, core.Correlator, error) {
