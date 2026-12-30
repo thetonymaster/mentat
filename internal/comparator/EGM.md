@@ -47,7 +47,7 @@ Shared derivations:
 - With a `SpanSource`, these are errors: no matching span, more than one match for `QuantOne`, a `QuantNth` index out of range, a selected span without the source attribute, and the `status` matcher.
 - Selector values for `span.status` and `span.kind` must be canonical spellings from `internal/trace`; others are rejected at parse time.
 - Containment and fan-out checks need non-empty, unique span IDs.
-- `cel` computes only the variables an expression references.
+- `cel` computes only the variables an expression references. `NeedsTrace` reports whether any of them comes from the trace.
 - `aggregate-cel` binds `runId`, `failed` and `failureKind` for every run. It binds `status`, `exitCode`, `bodyText` and `answer` for every run except driver-failed ones.
 - `aggregate-cel` binds `tokens`, `cost`, `errors`, `latencyMs`, `tools` and `services` only when the expression selects them as `r.<field>`, and only for runs that did not fail and have a trace. Guard them with `!r.failed`; reading an unbound field is an error.
 - An aggregate expression that reads an output field of a driver-failed run is an error that names the failed run, never a zero value. If the expression references neither `failed` nor `failureKind`, it is refused before evaluation. Both checks see `r.<field>` and `r["<field>"]`, but not a computed key. Otherwise CEL evaluates it, so a guard such as `!r.failed && r.status == 200` works.

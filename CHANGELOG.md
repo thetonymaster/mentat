@@ -14,8 +14,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   `HTTP.BaseURL`.
   - `I send GET "/things/7"` and `I send POST "/things" with body:` send one request each
     (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`). All sends of a scenario share one run id
-    and one trace, which the first assertion fetches; a send after that is an error.
-    Response checks judge the latest response. A non-2xx response fails the step.
+    and one trace. A non-2xx response fails the step.
+  - Checks that read only the response (status, body, result) judge the latest response
+    and do not wait for the trace, so a scenario can check a response and then send again.
+    The first check that needs the trace fetches it, once; a send after that is an error.
+    `the run satisfies` decides from its expression: `status == 200` needs no trace,
+    `tokens < 10` does.
   - A chain is refused on a target that is not HTTP, has no `base_url`, or is in `strict`
     completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
     that also uses an existing drive step. An existing drive step on a `base_url` target

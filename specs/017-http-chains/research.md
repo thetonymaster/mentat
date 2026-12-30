@@ -161,3 +161,69 @@ Choices that differ from the spec's text:
 Not changed, for #68: Go's HTTP client ignores `Host`, `Content-Length`, `Transfer-Encoding`
 and `Trailer` when they are set as request headers, so a target header of that name is
 already dropped without an error today.
+
+## Ticket #69: response checks do not wait for the trace
+
+Mutation proofs, logged as for #67. In the messages, `Unexpected call to
+MockCorrelator.Resolve` means the trace was fetched when it should not be.
+
+- NeedsTrace always answers false
+  - VERIFY: Ran `TestCELNeedsTrace/tokens` — Result: FAIL (cel_test.go:254: NeedsTrace("tokens < 10") = false, <nil>; want true)
+  - VERIFY: Ran `TestCELNeedsTrace/tokens` after the revert — Result: PASS
+- NeedsTrace drops a compile error
+  - VERIFY: Ran `TestCELNeedsTrace/syntax_error` — Result: FAIL (cel_test.go:249: error = <nil>, want one containing "cel: compiling \"status ==\"")
+  - VERIFY: Ran `TestCELNeedsTrace/syntax_error` after the revert — Result: PASS
+- checkExp always fetches the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_result_contains` — Result: FAIL (engine.go:90: Unexpected call to MockCorrelator.Resolve)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_result_contains` after the revert — Result: PASS
+- the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/response_checks_between_sends` — Result: FAIL (chain_meta_test.go:221: scenario failed: ["call #2: GET http://127.0.0.1:PORT/things/7: engine: session already resolved"])
+  - VERIFY: Ran `TestChainMeta/response_checks_between_sends` after the revert — Result: PASS
+- checkExp never fetches the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/no_span_has_status` — Result: FAIL (chain_test.go:242: trace on ev = 0x0 and on evs = 0x0, want the same one on both, present = true)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/no_span_has_status` after the revert — Result: PASS
+- an output-only handler calls check
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_response_status_is` — Result: FAIL (engine.go:90: Unexpected call to MockCorrelator.Resolve)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_response_status_is` after the revert — Result: PASS
+- a trace handler calls checkOutput
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_agent_calls_tools_in_order` — Result: FAIL (chain_test.go:242: trace on ev = 0x0 and on evs = 0x0, want the same one on both, present = true)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_agent_calls_tools_in_order` after the revert — Result: PASS
+- a response row forgets outputOnly
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_result_equals` — Result: FAIL (chain_test.go:242: trace on ev = 0x0 and on evs = 0x0, want the same one on both, present = true)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_result_equals` after the revert — Result: PASS
+- a trace row is marked outputOnly
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/a_span_matching.*exists` — Result: FAIL (engine.go:90: Unexpected call to MockCorrelator.Resolve)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/a_span_matching.*exists` after the revert — Result: PASS
+- the run satisfies never fetches the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_run_satisfies.*tokens` — Result: FAIL (chain_test.go:242: trace on ev = 0x0 and on evs = 0x0, want the same one on both, present = true)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_run_satisfies.*tokens` after the revert — Result: PASS
+- the run satisfies always fetches the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_run_satisfies.*status` — Result: FAIL (engine.go:90: Unexpected call to MockCorrelator.Resolve)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared/the_run_satisfies.*status` after the revert — Result: PASS
+- the expression is asked outside a chain
+  - VERIFY: Ran `TestRunSatisfiesErrors/no_run` — Result: FAIL (chain_test.go:295: error = cel: cel: compiling "status ==": ERROR: <input>:1:10: Syntax error: mismatched input '<EOF>' expecting {'[', '{', '(', '.', '-', '!', 'true', ')
+  - VERIFY: Ran `TestRunSatisfiesErrors/no_run` after the revert — Result: PASS
+- the in-chain compile error loses its prefix
+  - VERIFY: Ran `TestRunSatisfiesErrors/bad_expression_in_a_chain` — Result: FAIL (chain_test.go:295: error = cel: compiling "status ==": ERROR: <input>:1:10: Syntax error: mismatched input '<EOF>' expecting {'[', '{', '(', '.', '-', '!', 'true', 'false)
+  - VERIFY: Ran `TestRunSatisfiesErrors/bad_expression_in_a_chain` after the revert — Result: PASS
+- chainCEL accepts a comparator without NeedsTrace
+  - VERIFY: Ran `TestChainCEL` — Result: FAIL (chain_check_test.go:43: chainCEL = {<nil>}, <nil>; want the error "chain pre-check: cel comparator does not implement ChainCEL")
+  - VERIFY: Ran `TestChainCEL` after the revert — Result: PASS
+- a failed send does not fail its step, L3
+  - VERIFY: Ran `TestChainMeta/(a_response_check_does_not_excuse_a_failed_send|nor_a_send_that_got_no_response)` — Result: FAIL (chain_meta_test.go:224: Pass = true, reasons = ""; want a failure containing "call #1: GET missing: engine: path \"missing\" must start with \"/\"")
+  - VERIFY: Ran `TestChainMeta/(a_response_check_does_not_excuse_a_failed_send|nor_a_send_that_got_no_response)` after the revert — Result: PASS
+
+This ticket adds no step pattern, so there is no new `Intersects` result.
+
+- `the run satisfies` asks `NeedsTrace` only inside a chain. Outside one the drive step has
+  already fetched the trace, and asking first would report a bad expression before the
+  "no run driven" and `@runs` refusals. In a chain the error keeps the text `Compare` gives.
+- An output-only check cannot pass over a failed send: the send fails its own step and
+  godog skips the rest. Both cases are in `TestChainMeta`.
+- The output-only path is never completeness-sensitive, so a scenario that fetched no
+  trace carries no settle-window caveat (`TestChainFetchesTheTraceOnFirstNeed`).
+- `chainCEL` returns a struct that embeds `ChainCEL`, not the interface the spec names. The
+  `ireturn` linter rejects the interface, and the ticket allows no new lint exclusion. The
+  struct satisfies `ChainCEL`, so callers are as the spec describes.
+- `TestEveryAssertionInAChainFetchesTheTraceOnce`, named in the #67 log, is now
+  `TestEveryAssertionInAChainFetchesTheTraceIffDeclared`.
