@@ -193,6 +193,9 @@ func TestChainMeta(t *testing.T) {
 			if got := h.requests.Load(); got != tt.wantRequests {
 				t.Errorf("the system under test received %d requests, want %d", got, tt.wantRequests)
 			}
+			if got := h.traced.Load(); got != tt.wantRequests { // every send is traced
+				t.Errorf("%d requests carried a run id, want %d", got, tt.wantRequests)
+			}
 		})
 	}
 }
