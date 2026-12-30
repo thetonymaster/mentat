@@ -290,7 +290,14 @@ func (w *world) drive(args []string, input string) error {
 // value/semantic matches, lower-bound counts) — its verdict never gains the
 // ingestion-window qualifier.
 func (w *world) check(name string, exp core.Expectation) error {
-	return w.checkExp(name, exp, false)
+	return w.checkExp(name, exp, false, true)
+}
+
+// checkOutput runs a comparator that reads only the driver's output, so in a chain it
+// neither waits for the trace nor ends the sends. Its row is marked outputOnly. Late spans
+// cannot falsify it, so it is never completeness-sensitive.
+func (w *world) checkOutput(name string, exp core.Expectation) error {
+	return w.checkExp(name, exp, false, false)
 }
 
 // checkSensitive runs a completeness-SENSITIVE single-run comparator (absence,
@@ -299,7 +306,7 @@ func (w *world) check(name string, exp core.Expectation) error {
 // non-strict) target the engine attaches the qualifier; the join is the engine's,
 // not the comparator's (invariant #1).
 func (w *world) checkSensitive(name string, exp core.Expectation) error {
-	return w.checkExp(name, exp, true)
+	return w.checkExp(name, exp, true, true)
 }
 
 // checkExp resolves and runs a single-run comparator through the engine, which
@@ -311,15 +318,20 @@ func (w *world) checkSensitive(name string, exp core.Expectation) error {
 // which assertions such as `the result equals ""` accept, so the scenario would pass
 // having observed nothing. That guard precedes the @runs one, whose message says only
 // the first run is evaluated, which is untrue when there is none.
-func (w *world) checkExp(name string, exp core.Expectation, sensitive bool) error {
+//
+// needTrace says whether the comparator reads the trace. In a chain that is what fetches
+// it, so a check that does not leaves the chain open for another send.
+func (w *world) checkExp(name string, exp core.Expectation, sensitive, needTrace bool) error {
 	if len(w.evs) == 0 {
 		return fmt.Errorf("%s: no run driven; use a When ... step first", name)
 	}
 	if w.n > 1 {
 		return fmt.Errorf("single-run step in a @runs(%d) scenario evaluates only the first run; use \"the runs satisfy\" for assertions across all runs", w.n)
 	}
-	if err := w.ensureTrace(); err != nil {
-		return err
+	if needTrace {
+		if err := w.ensureTrace(); err != nil {
+			return err
+		}
 	}
 	v, err := w.eng.Compare(w.ctx, w.target, name, w.ev, exp, sensitive)
 	// Record any judge usage BEFORE the pass/fail branch: a failing semantic verdict
@@ -565,22 +577,22 @@ func (w *world) resultAttrDoc(attr, slot, selStr, verb string, doc *godog.DocStr
 }
 
 func (w *world) resultContains(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "contains", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "contains", Want: s})
 }
 
 func (w *world) resultEquals(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "exact", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "exact", Want: s})
 }
 
 func (w *world) resultMatchesRegex(re string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "regex", Want: re})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "regex", Want: re})
 }
 
 // resultMeans routes the inline `the result means "..."` step through the result
 // comparator's "semantic" matcher — identical path to contains/equals/regex. The
 // matcher's own empty-want guard surfaces a blank meaning as a hard error (FR-013).
 func (w *world) resultMeans(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "semantic", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "semantic", Want: s})
 }
 
 // resultMeansDoc routes the docstring `the result means:` step through the result
@@ -589,11 +601,11 @@ func (w *world) resultMeansDoc(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the result means: expected a docstring meaning, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "semantic", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "semantic", Want: doc.Content})
 }
 
 func (w *world) responseStatus(code int) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "status", Want: fmt.Sprintf("%d", code)})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "status", Want: fmt.Sprintf("%d", code)})
 }
 
 func (w *world) servicesInOrder(tbl *godog.Table) error {
@@ -630,25 +642,42 @@ func (w *world) responseBodyJSONContains(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the response body json-contains: expected a docstring JSON subset, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "json-subset", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "json-subset", Want: doc.Content})
 }
 
 func (w *world) responseBodyMatchesSchema(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the response body matches schema: expected a docstring schema, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "schema", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "schema", Want: doc.Content})
 }
 
 func (w *world) runSatisfies(expr string) error {
-	return w.check("cel", comparator.CELExpectation{Expr: expr})
+	return w.checkRunCEL(expr)
 }
 
 func (w *world) runSatisfiesDoc(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the run satisfies: expected a docstring expression, got none")
 	}
-	return w.check("cel", comparator.CELExpectation{Expr: doc.Content})
+	return w.checkRunCEL(doc.Content)
+}
+
+// checkRunCEL judges the run by expr, which itself decides whether the trace is needed.
+// Outside a chain the drive step already fetched it, so nothing is asked of expr and every
+// error is the one checkExp gives.
+func (w *world) checkRunCEL(expr string) error {
+	needTrace := false
+	if w.sess != nil {
+		cel, err := chainCEL(w.eng)
+		if err != nil {
+			return err
+		}
+		if needTrace, err = cel.NeedsTrace(expr); err != nil {
+			return fmt.Errorf("cel: %w", err) // as checkExp words it
+		}
+	}
+	return w.checkExp("cel", comparator.CELExpectation{Expr: expr}, false, needTrace)
 }
 
 func (w *world) runsSatisfies(expr string) error {
@@ -735,7 +764,7 @@ func (w *world) comparatorSatisfiedByDoc(name string, doc *godog.DocString) erro
 	if exp == nil {
 		return fmt.Errorf("comparator %q: ParseExpectation returned a nil expectation with no error", name)
 	}
-	return w.checkExp(name, exp, true)
+	return w.checkExp(name, exp, true, true)
 }
 
 // parseShapeSelector wraps ParseSelector failures with which selector failed

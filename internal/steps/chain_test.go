@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cucumber/godog"
 	"go.uber.org/mock/gomock"
 
 	"github.com/thetonymaster/mentat/internal/config"
@@ -178,35 +179,168 @@ func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (
 	return &world{eng: eng, ctx: context.Background(), target: "api"}, srv
 }
 
-// TestEveryAssertionInAChainFetchesTheTraceOnce runs each assertion row twice after a send.
-// Whatever its verdict, the trace is fetched, once.
-func TestEveryAssertionInAChainFetchesTheTraceOnce(t *testing.T) {
+// TestEveryAssertionInAChainFetchesTheTraceIffDeclared runs each assertion row twice after
+// a send. Whatever its verdict, the trace is fetched once, or never when the row is
+// declared outputOnly. The `the run satisfies` rows run once per kind of expression.
+func TestEveryAssertionInAChainFetchesTheTraceIffDeclared(t *testing.T) {
 	t.Parallel()
-	for _, sd := range stepDefs {
-		if sd.effect != effectAssert {
-			continue
+	satisfies := func(sd stepDef, expr string) func(*testing.T, *world) {
+		return func(t *testing.T, w *world) {
+			switch h := sd.handler(w).(type) {
+			case func(string) error:
+				_ = h(expr)
+			case func(*godog.DocString) error:
+				_ = h(&godog.DocString{Content: expr})
+			default:
+				t.Fatalf("cannot give an expression to a %T", h)
+			}
 		}
-		t.Run(sd.pattern, func(t *testing.T) {
+	}
+	type row struct {
+		name     string
+		run      func(*testing.T, *world)
+		resolves int
+	}
+	var rows []row
+	perExpression := 0
+	for _, sd := range stepDefs {
+		switch {
+		case sd.effect != effectAssert:
+			if sd.outputOnly {
+				t.Errorf("%s: outputOnly is for assertions", sd.pattern)
+			}
+		case strings.HasPrefix(sd.pattern, "^the run satisfies"):
+			perExpression++
+			if sd.outputOnly {
+				t.Errorf("%s: outputOnly must stay false, since the expression decides", sd.pattern)
+			}
+			rows = append(rows,
+				row{name: sd.pattern + " status == 200", run: satisfies(sd, "status == 200")},
+				row{name: sd.pattern + " tokens < 10", run: satisfies(sd, "tokens < 10"), resolves: 1})
+		default:
+			r := row{name: sd.pattern, run: func(t *testing.T, w *world) { _ = runExample(t, sd, w) }, resolves: 1}
+			if sd.outputOnly {
+				r.resolves = 0
+			}
+			rows = append(rows, r)
+		}
+	}
+	if perExpression != 2 {
+		t.Errorf("found %d `the run satisfies` rows, want 2", perExpression)
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
-			w, _ := chainWorld(t, 1, happyTrace(), nil)
+			w, _ := chainWorld(t, r.resolves, happyTrace(), nil)
 			if err := w.sendRequest("GET", "/things/7"); err != nil {
 				t.Fatalf("send: %v", err)
 			}
 			for range 2 {
-				_ = runExample(t, sd, w)
+				r.run(t, w)
 			}
-			if w.ev.Trace == nil || w.evs[0].Trace != w.ev.Trace {
-				t.Errorf("trace on ev = %p and on evs = %p, want the fetched one on both", w.ev.Trace, w.evs[0].Trace)
+			if got := w.ev.Trace != nil; got != (r.resolves == 1) || w.evs[0].Trace != w.ev.Trace {
+				t.Errorf("trace on ev = %p and on evs = %p, want the same one on both, present = %v", w.ev.Trace, w.evs[0].Trace, r.resolves == 1)
 			}
 		})
 	}
 }
 
-func TestAChainWithoutAssertionsFetchesNoTrace(t *testing.T) {
+// TestRunSatisfiesErrors pins the errors of `the run satisfies`. The ones outside a chain
+// predate chains, and the lookup of what an expression reads must not change them.
+func TestRunSatisfiesErrors(t *testing.T) {
 	t.Parallel()
-	w, _ := chainWorld(t, 0, nil, nil)
-	if err := w.sendRequest("GET", "/a"); err != nil {
-		t.Fatalf("send: %v", err)
+	const (
+		bad     = "status =="
+		badText = "cel: cel: compiling \"status ==\": ERROR: <input>:1:10: Syntax error: "
+	)
+	driven := func(w *world) error {
+		w.setEvidence(core.Evidence{RunID: "r", Trace: happyTrace(), Output: core.Output{Status: 200}})
+		return nil
+	}
+	tests := []struct {
+		name  string
+		setup func(w *world) error
+		expr  string
+		want  string // prefix
+	}{
+		{name: "no run", expr: bad, want: "cel: no run driven; use a When ... step first"},
+		{
+			name: "several runs", expr: bad,
+			setup: func(w *world) error { w.n = 2; return driven(w) },
+			want:  "single-run step in a @runs(2) scenario evaluates only the first run; ",
+		},
+		{name: "bad expression", expr: bad, setup: driven, want: badText},
+		{name: "bad expression in a chain", expr: bad, setup: func(w *world) error { return w.sendRequest("GET", "/a") }, want: badText},
+		{name: "false", expr: "status == 201", setup: driven, want: `cel failed: cel false: "status == 201"  [status=200]`},
+		{
+			name: "false in a chain", expr: "status == 201",
+			setup: func(w *world) error { return w.sendRequest("GET", "/a") },
+			want:  `cel failed: cel false: "status == 201"  [status=200]`,
+		},
+	}
+	for _, tt := range tests {
+		for form, act := range map[string]func(w *world) error{
+			"inline":    func(w *world) error { return w.runSatisfies(tt.expr) },
+			"docstring": func(w *world) error { return w.runSatisfiesDoc(&godog.DocString{Content: tt.expr}) },
+		} {
+			t.Run(tt.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				w, _ := chainWorld(t, 0, nil, nil)
+				if tt.setup != nil {
+					if err := tt.setup(w); err != nil {
+						t.Fatalf("setup: %v", err)
+					}
+				}
+				if err := act(w); err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+					t.Errorf("error = %v, want prefix %q", err, tt.want)
+				}
+			})
+		}
+	}
+}
+
+// TestChainFetchesTheTraceOnFirstNeed runs whole chains on a target whose trace is judged
+// after a settle window. Only a check that reads the trace fetches it and may carry the
+// window's caveat.
+func TestChainFetchesTheTraceOnFirstNeed(t *testing.T) {
+	t.Parallel()
+	send := func(w *world) error { return w.sendRequest("GET", "/a") }
+	status := func(w *world) error { return w.responseStatus(200) }
+	body := func(w *world) error { return w.resultMatchesRegex(`path`) }
+	noTraceCEL := func(w *world) error { return w.runSatisfies("status == 200") }
+	traceCEL := func(w *world) error { return w.runSatisfies("errors == 0") }
+	noErrors := func(w *world) error { return w.noErrorSpans() }
+	runs := func(w *world) error { return w.runsSatisfies("runs.all(r, !r.failed)") }
+	tests := []struct {
+		name           string
+		steps          []func(*world) error
+		resolves       int
+		wantQualifiers int
+	}{
+		{name: "no checks", steps: []func(*world) error{send}},
+		{name: "response checks", steps: []func(*world) error{send, status, body, noTraceCEL}},
+		{name: "response checks between sends", steps: []func(*world) error{send, status, noTraceCEL, send, body, send}},
+		{name: "a trace check that is not sensitive", steps: []func(*world) error{send, traceCEL}, resolves: 1},
+		{name: "several trace checks", steps: []func(*world) error{send, noErrors, traceCEL, runs, noErrors}, resolves: 1, wantQualifiers: 1},
+		{name: "response checks around a trace check", steps: []func(*world) error{send, status, send, noErrors, status, noTraceCEL}, resolves: 1, wantQualifiers: 1},
+		{name: "the runs satisfy", steps: []func(*world) error{send, runs}, resolves: 1, wantQualifiers: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w, _ := chainWorld(t, tt.resolves, happyTrace(), nil)
+			for i, step := range tt.steps {
+				if err := step(w); err != nil {
+					t.Fatalf("step %d: %v", i+1, err)
+				}
+			}
+			if got := w.ev.Trace != nil; got != (tt.resolves == 1) {
+				t.Errorf("the evidence has a trace = %v, want %v", got, tt.resolves == 1)
+			}
+			if len(w.lastQualifiers) != tt.wantQualifiers {
+				t.Errorf("qualifiers = %q, want %d", w.lastQualifiers, tt.wantQualifiers)
+			}
+		})
 	}
 }
 

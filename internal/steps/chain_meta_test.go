@@ -172,8 +172,41 @@ func TestChainMeta(t *testing.T) {
 			wantRequests: 2,
 		},
 		{
+			name: "response checks between sends",
+			steps: []string{
+				post, `Then the response status is 201`, `And the run satisfies "status == 201"`,
+				get, `Then the response status is 200`, `And the result contains "shipped"`,
+				post, `Then exactly 2 spans match "span.name=POST /things"`,
+			},
+			wantRequests: 3,
+		},
+		{
+			name:         "a failed response check ends the chain",
+			steps:        []string{post, `Then the response status is 200`, get},
+			wantReason:   "result failed: ",
+			wantRequests: 1,
+		},
+		{
+			name:         "a response check does not excuse a failed send",
+			steps:        []string{`When I send GET "/missing"`, `Then the response status is 404`},
+			wantReason:   "call #1: GET URL/missing returned 404, expected 2xx",
+			wantRequests: 1,
+		},
+		{
+			name:         "nor a send that got no response",
+			steps:        []string{`When I send GET "missing"`, `Then the result equals ""`},
+			wantReason:   `call #1: GET missing: engine: path "missing" must start with "/"`,
+			wantRequests: 0,
+		},
+		{
 			name:         "send after the trace was fetched",
 			steps:        []string{post, `Then no span has status "ERROR"`, get},
+			wantReason:   "engine: session already resolved",
+			wantRequests: 1,
+		},
+		{
+			name:         "send after an expression that reads the trace",
+			steps:        []string{post, `Then the run satisfies "errors == 0"`, get},
 			wantReason:   "engine: session already resolved",
 			wantRequests: 1,
 		},
