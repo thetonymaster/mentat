@@ -213,9 +213,6 @@ linters:
       # Complexity: functions over gocyclo 15 / gocognit 20 / nestif 5.
       # Each rule is scoped to the declaring file so a new function with the
       # same name elsewhere is still checked.
-      - path: '^cmd/mentatctl/main\.go$'
-        linters: [gocyclo, gocognit]
-        text: 'of func `(dispatch)` is high'
       - path: '^internal/comparator/cel\.go$'
         linters: [gocyclo, gocognit]
         text: 'of func `(bindVars)` is high'
@@ -269,9 +266,6 @@ linters:
       # `//revive:disable:max-control-nesting` / `//revive:enable:...` pair
       # instead of a rule here (scoped to that one rule, unlike //nolint:revive).
       # Over 80 lines / 50 statements.
-      - path: '^cmd/mentatctl/main\.go$'
-        linters: [funlen]
-        text: '^Function ''(dispatch)'' (is too long|has too many statements)'
       - path: '^internal/config/config\.go$'
         linters: [funlen]
         text: '^Function ''(resolve)'' (is too long|has too many statements)'
