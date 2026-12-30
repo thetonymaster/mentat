@@ -2,6 +2,7 @@ package steps
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -537,5 +538,28 @@ func TestPrecheckChainNeedsTheCELComparator(t *testing.T) {
 	err := precheckChain(emptyPrecheckEngine{}, BuiltinStepPatterns(), nil, &messages.Pickle{})
 	if err == nil || err.Error() != want {
 		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
+// TestChainPatternsArePinnedToTheirStepDefsRows proves that the patterns the chain rules read
+// have not drifted from the Chain rows they copy. A step that binds to a changed row but no
+// longer matches its copy would skip the rules without a finding. It also fails for a new
+// Chain row that has no copy.
+func TestChainPatternsArePinnedToTheirStepDefsRows(t *testing.T) {
+	t.Parallel()
+	var rows, copies []string
+	for _, sd := range stepDefs {
+		if sd.group == chainGroup {
+			rows = append(rows, sd.pattern)
+		}
+	}
+	for _, re := range []*regexp.Regexp{reSend, reSendDoc, rePoll, reHeader, reStatus, reSave} {
+		copies = append(copies, re.String())
+	}
+	slices.Sort(rows)
+	slices.Sort(copies)
+	if !slices.Equal(copies, rows) {
+		t.Errorf("the chain rules read\n  %s\nwant the patterns of the Chain rows\n  %s",
+			strings.Join(copies, "\n  "), strings.Join(rows, "\n  "))
 	}
 }

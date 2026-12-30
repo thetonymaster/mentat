@@ -39,13 +39,15 @@ func chainCEL(eng PrecheckEngine) (celLookup, error) {
 	return celLookup{cel}, nil
 }
 
-// The chain steps whose text the rules read. They mirror the patterns of their stepDefs rows.
+// The chain steps whose text the rules read. Each is a copy of the pattern of its stepDefs
+// row, and TestChainPatternsArePinnedToTheirStepDefsRows keeps the two the same.
 var (
-	reRequestPath = regexp.MustCompile(`^I (?:send|poll) (?:GET|POST|PUT|PATCH|DELETE) "([^"]+)"`)
-	rePoll        = regexp.MustCompile(`^I poll (?:GET|POST|PUT|PATCH|DELETE) "[^"]+" every \S+ within \S+ until (.+)$`)
-	reHeader      = regexp.MustCompile(`^the next request has header "([^"]+)" set to "([^"]*)"$`)
-	reStatus      = regexp.MustCompile(`^the next response has status \d{3}$`)
-	reSave        = regexp.MustCompile(`^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`)
+	reSend    = regexp.MustCompile(`^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`)
+	reSendDoc = regexp.MustCompile(`^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`)
+	rePoll    = regexp.MustCompile(`^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$`)
+	reHeader  = regexp.MustCompile(`^the next request has header "([^"]+)" set to "([^"]*)"$`)
+	reStatus  = regexp.MustCompile(`^the next response has status (\d{3})$`)
+	reSave    = regexp.MustCompile(`^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`)
 )
 
 // chainGroup is the group of the chain rows in stepDefs. A scenario with a step of this
@@ -93,7 +95,7 @@ func (b boundStep) pollCondition() (string, bool) {
 	if b.unknown || m == nil {
 		return "", false
 	}
-	return m[1], true
+	return m[5], true
 }
 
 // target returns the target that a target step selects.
@@ -276,15 +278,18 @@ func (b boundStep) templates() []template {
 	if m := reHeader.FindStringSubmatch(b.Text); m != nil {
 		return []template{{partHeader, m[2]}}
 	}
-	m := reRequestPath.FindStringSubmatch(b.Text)
-	if m == nil {
-		return nil
+	for _, re := range []*regexp.Regexp{reSend, reSendDoc, rePoll} {
+		m := re.FindStringSubmatch(b.Text)
+		if m == nil {
+			continue
+		}
+		out := []template{{partPath, m[2]}}
+		if b.Argument != nil && b.Argument.DocString != nil {
+			out = append(out, template{partBody, b.Argument.DocString.Content})
+		}
+		return out
 	}
-	out := []template{{partPath, m[1]}}
-	if b.Argument != nil && b.Argument.DocString != nil {
-		out = append(out, template{partBody, b.Argument.DocString.Content})
-	}
-	return out
+	return nil
 }
 
 // save returns the name that an `I save` step defines and its expression.
