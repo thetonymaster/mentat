@@ -74,6 +74,10 @@ type world struct {
 	// a scenario without one. calls counts the chain's calls; errors name a call by it.
 	sess  *engine.Session
 	calls int
+	// pendingHeaders and pendingStatus shape the next call only, which clears them. A zero
+	// pendingStatus declares nothing.
+	pendingHeaders map[string]string
+	pendingStatus  int
 }
 
 // Initializer binds the v1 grammar; results go to a discarded collector.
@@ -167,7 +171,7 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 		sc.After(func(ctx context.Context, scenario *godog.Scenario, stepErr error) (context.Context, error) {
 			v := core.Verdict{Pass: stepErr == nil, Detail: w.lastDetail, Judge: w.lastJudge, Qualifiers: w.lastQualifiers}
 			if stepErr != nil {
-				v.Reasons = []string{stepErr.Error()}
+				v.Reasons = []string{redactHeaderValues(stepErr.Error(), scenario.Steps)}
 			}
 			// report.Derive is an observer and never fails a scenario (audit A8):
 			// a derivation problem yields a DerivationNote on the entry, not an

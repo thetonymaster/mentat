@@ -356,6 +356,30 @@ func TestSessionRejectsReservedHeaders(t *testing.T) {
 	}
 }
 
+// TestSessionRejectsClientManagedHeaders: the HTTP client drops these or, over HTTP/2,
+// quotes their values in its error.
+func TestSessionRejectsClientManagedHeaders(t *testing.T) {
+	t.Parallel()
+	for name, canonical := range map[string]string{
+		"host": "Host", "Content-Length": "Content-Length", "transfer-encoding": "Transfer-Encoding",
+		"TRAILER": "Trailer", "connection": "Connection", "Upgrade": "Upgrade",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := newSUT(t, nil)
+			sess := beginSession(t, sessionEngine(t, chainTarget(srv.URL), injectOnce(t)))
+			_, err := sess.Call(context.Background(), Request{Method: "GET", Path: "/a", Headers: map[string]string{name: "s3cret"}})
+			want := `engine: request header "` + canonical + `" is managed by the HTTP client and cannot be set`
+			if err == nil || err.Error() != want {
+				t.Errorf("Call error = %v, want %q", err, want)
+			}
+			if n := len(srv.sent()); n != 0 {
+				t.Errorf("server received %d requests, want 0", n)
+			}
+		})
+	}
+}
+
 func TestSessionCallTransportErrorNamesTheRequest(t *testing.T) {
 	t.Parallel()
 	srv := newSUT(t, nil)

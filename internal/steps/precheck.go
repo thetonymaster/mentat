@@ -182,9 +182,9 @@ func StepBindingFindings(pats StepPatterns, steps []*messages.PickleStep, src So
 		matched := pats.matching(st.Text)
 		switch {
 		case len(matched) == 0:
-			out = append(out, stepFinding(src, st, "unbound-step", fmt.Sprintf("no step matches %q", st.Text)))
+			out = append(out, stepFinding(src, st, "unbound-step", fmt.Sprintf("no step matches %q", redactHeaderValue(st.Text))))
 		case len(matched) > 1:
-			out = append(out, stepFinding(src, st, "ambiguous-step", ambiguousStepMessage(st.Text, matched)))
+			out = append(out, stepFinding(src, st, "ambiguous-step", ambiguousStepMessage(redactHeaderValue(st.Text), matched)))
 		}
 	}
 	return out

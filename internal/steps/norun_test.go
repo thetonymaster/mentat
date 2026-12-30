@@ -334,7 +334,7 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 			switch {
 			case len(w.evs) > 0 || w.calls > 0:
 				observed = effectDrive
-			case w.target != target:
+			case w.target != target || w.pendingHeaders != nil || w.pendingStatus != 0:
 				observed = effectSetup
 			}
 			if sd.effect != observed {
