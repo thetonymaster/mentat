@@ -6,7 +6,7 @@ func TestSubstitute(t *testing.T) {
 	t.Parallel()
 	vars := map[string]string{
 		"id": "7", "neg": "-1.5e3", "yes": "true", "nil": "null", "word": "abc", "empty": "",
-		"route": "a/b?c", "amp": "a b&c", "pct": "%2e", "quote": `say "hi" \o/`, "ctl": "a\nb\x01",
+		"route": "a/b?c", "ask": "a? b", "amp": "a b&c", "pct": "%2e", "quote": `say "hi" \o/`, "ctl": "a\nb\x01",
 		"dot": ".", "dots": "..", "inject": "0,true", "spaced": " 7", "lines": "7\n",
 		"tpl": "{{id}}", "crlf": "s3cret\r\nX: y", "long_Name2": "x",
 	}
@@ -22,7 +22,7 @@ func TestSubstitute(t *testing.T) {
 		{name: "path", part: "path", text: "/things/{{id}}/parts/{{long_Name2}}", want: "/things/7/parts/x"},
 		{name: "path value with a slash and a question mark", part: "path", text: "/things/{{route}}", want: "/things/a%2Fb%3Fc"},
 		{name: "query", part: "path", text: "/things?q={{amp}}&r={{id}}", want: "/things?q=a+b%26c&r=7"},
-		{name: "escaping switches at the template's question mark", part: "path", text: "/{{route}}/{{amp}}?q={{route}}", want: "/a%2Fb%3Fc/a%20b&c?q=a%2Fb%3Fc"},
+		{name: "escaping switches at the template's question mark", part: "path", text: "/{{ask}}/{{amp}}?q={{ask}}", want: "/a%3F%20b/a%20b&c?q=a%3F+b"},
 		{name: "a later question mark changes nothing", part: "path", text: "/a?b={{amp}}?{{amp}}", want: "/a?b=a+b%26c?a+b%26c"},
 		{name: "escape sequence in a path value", part: "path", text: "/{{pct}}", want: "/%252e"},
 		{name: "a value is not substituted again", part: "path", text: "/{{tpl}}?a={{tpl}}", want: "/%7B%7Bid%7D%7D?a=%7B%7Bid%7D%7D"},
