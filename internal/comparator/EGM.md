@@ -43,6 +43,8 @@ Shared derivations:
 - The rule reads only `gen_ai.*` attributes and parent links. A parent id shared by several spans, or a parent cycle, is an error. It cannot detect extra usage that happens to equal the sum below it.
 - Emitted `gen_ai.usage.cost_usd` beats derived cost for a span. Otherwise cost comes from tokens and the pricing table, using the span's model or the trace's only model. Several distinct models with no model on the span, or an unpriced model, is an error. With no pricing table only emitted cost counts.
 - A cost assertion with no cost data is an error in `budgets` and CEL. Only `CostOrZero` treats absent cost as 0.
+- A token assertion on a trace where no span carries `gen_ai.usage.input_tokens` or `gen_ai.usage.output_tokens` is an error in `budgets`, `cel` and `aggregate-cel`. The guard is in `tokenSum`, which all three use. A value of `0` counts as present, and malformed or mismatched usage keeps its own error.
+- `TokensInOut` stays lenient: a trace without usage is 0 in and 0 out, because reports and `mentatctl` must still render that run.
 - An `execute_tool` span without a tool name, or any span without `service.name` when services are read, is an error. In a selector, a missing attribute is just a non-match.
 - With a `SpanSource`, these are errors: no matching span, more than one match for `QuantOne`, a `QuantNth` index out of range, a selected span without the source attribute, and the `status` matcher.
 - Selector values for `span.status` and `span.kind` must be canonical spellings from `internal/trace`; others are rejected at parse time.
