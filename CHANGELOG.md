@@ -42,6 +42,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
     that also uses an existing drive step. An existing drive step on a `base_url` target
     is an error.
+  - A password in a target's URL is hidden in errors and in the log.
   - `mentat validate` and `mentat.Validate` check chains, and a run fails a scenario with
     the same message before it sends anything. The finding classes are `chain-target`,
     `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send or a poll after an

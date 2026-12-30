@@ -3,10 +3,12 @@ package driver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"go.opentelemetry.io/otel/baggage"
@@ -49,9 +51,13 @@ func (d httpDriver) Run(ctx context.Context, spec core.RunSpec) (core.RunResult,
 	}
 	scenario := scenarioFromArgs(spec.Command)
 
+	shownURL := core.RedactURL(spec.HTTP.URL)
 	req, err := http.NewRequestWithContext(ctx, spec.HTTP.Method, spec.HTTP.URL, bytes.NewReader([]byte(spec.Input)))
 	if err != nil {
-		return core.RunResult{}, fmt.Errorf("http: build request %s %s: %w", spec.HTTP.Method, spec.HTTP.URL, err)
+		if _, perr := url.Parse(spec.HTTP.URL); perr != nil && shownURL != spec.HTTP.URL {
+			err = errors.New("the URL does not parse") // the cause quotes the URL, password included
+		}
+		return core.RunResult{}, fmt.Errorf("http: build request %s %s: %w", spec.HTTP.Method, shownURL, err)
 	}
 	for k, v := range spec.HTTP.Headers {
 		req.Header.Set(k, v)
@@ -71,7 +77,7 @@ func (d httpDriver) Run(ctx context.Context, spec core.RunSpec) (core.RunResult,
 
 	resp, err := d.hc.Do(req)
 	if err != nil {
-		return core.RunResult{}, fmt.Errorf("http: %s %s for run %q: %w", spec.HTTP.Method, spec.HTTP.URL, spec.RunID, err)
+		return core.RunResult{}, fmt.Errorf("http: %s %s for run %q: %w", spec.HTTP.Method, shownURL, spec.RunID, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)

@@ -564,7 +564,7 @@ func resolveHTTP(target, adapter string, h HTTP) (HTTP, error) {
 	case h.Method != "":
 		return HTTP{}, fmt.Errorf("target %q: http.method %q is not used with http.base_url; each chain step names its method", target, h.Method)
 	case !validBaseURL(h.BaseURL):
-		return HTTP{}, fmt.Errorf("target %q: http.base_url %q: expected an absolute http(s) URL with no query or fragment", target, h.BaseURL)
+		return HTTP{}, fmt.Errorf("target %q: http.base_url %q: expected an absolute http(s) URL with no query or fragment", target, core.RedactURL(h.BaseURL))
 	}
 	h.BaseURL = strings.TrimRight(h.BaseURL, "/")
 	return h, nil

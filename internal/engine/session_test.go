@@ -207,6 +207,7 @@ func TestSessionURL(t *testing.T) {
 		{name: "relative path", path: "a", wantErr: `engine: path "a" must start with "/"`},
 		{name: "relative path under a base path", prefix: "/api/v2", path: "a", wantErr: `engine: path "a" must start with "/"`},
 		{name: "other host", path: "//evil.com://x", wantErr: `engine: path "//evil.com://x" must not contain "://"`},
+		{name: "bad escape", path: "/a%zz", wantErr: `engine: path "/a%zz": invalid URL escape "%zz"`},
 		{name: "fragment", path: "/a#f", wantErr: `engine: path "/a#f" must not contain "#"`},
 	}
 	for _, tt := range tests {
@@ -394,6 +395,43 @@ func TestSessionCallTransportErrorNamesTheRequest(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("error %q contains a header value", err)
+	}
+}
+
+// TestSessionHidesTheURLPassword: base_url may hold a password. The request uses it, and no
+// message, log line or displayed address shows it.
+func TestSessionHidesTheURLPassword(t *testing.T) {
+	t.Parallel()
+	srv := newSUT(t, nil)
+	withPassword := func(password string) string {
+		return strings.Replace(srv.URL, "://", "://u:"+password+"@", 1) + "/a"
+	}
+	var log bytes.Buffer
+	target := chainTarget(strings.TrimSuffix(withPassword("s3cret"), "/a"))
+	sess := beginSession(t, sessionEngine(t, target, injectOnce(t), WithLogger(slog.New(slog.NewTextHandler(&log, nil)))))
+	if got, err := sess.URL("/a"); err != nil || got != withPassword("xxxxx") {
+		t.Errorf("URL = %q, %v; want %q", got, err, withPassword("xxxxx"))
+	}
+	if _, err := sess.Call(context.Background(), Request{Method: "GET", Path: "/a"}); err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	reqs := srv.sent()
+	if len(reqs) != 1 {
+		t.Fatalf("server received %d requests, want 1", len(reqs))
+	}
+	if _, password, _ := (&http.Request{Header: reqs[0].header}).BasicAuth(); password != "s3cret" {
+		t.Errorf("server received password %q, want the configured one", password)
+	}
+	srv.Close()
+	_, err := sess.Call(context.Background(), Request{Method: "GET", Path: "/a"})
+	if want := "engine: call GET " + withPassword("xxxxx") + ": "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("error = %v, want prefix %q", err, want)
+	}
+	if strings.Contains(err.Error(), "s3cret") || strings.Contains(log.String(), "s3cret") {
+		t.Errorf("the password shows in the error or the log:\n%v\n%s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "url="+withPassword("xxxxx")) {
+		t.Errorf("log does not name the address:\n%s", log.String())
 	}
 }
 

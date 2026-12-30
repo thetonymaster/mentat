@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -129,9 +130,16 @@ func (s *Session) RunID() string { return s.runID }
 // Deadline returns when the target's run budget is spent, and false when it is unbounded.
 func (s *Session) Deadline() (time.Time, bool) { return s.deadline, !s.deadline.IsZero() }
 
-// URL returns the address a request for path goes to: http.base_url followed by path. The
-// rules on path keep the request on the configured host, and keep all of path in it.
+// URL returns the address a request for path goes to, for use in messages: a password in
+// http.base_url is hidden.
 func (s *Session) URL(path string) (string, error) {
+	address, err := s.address(path)
+	return core.RedactURL(address), err
+}
+
+// address returns http.base_url followed by path. The rules on path keep the request on the
+// configured host, and keep all of path in it.
+func (s *Session) address(path string) (string, error) {
 	switch {
 	case !strings.HasPrefix(path, "/"):
 		return "", fmt.Errorf("engine: path %q must start with %q", path, "/")
@@ -140,7 +148,14 @@ func (s *Session) URL(path string) (string, error) {
 	case strings.Contains(path, "#"):
 		return "", fmt.Errorf("engine: path %q must not contain %q", path, "#")
 	}
-	return s.target.HTTP.BaseURL + path, nil
+	address := s.target.HTTP.BaseURL + path
+	// The config accepted base_url, so path is at fault. Only the inner error is safe to
+	// show: the outer one quotes the address, with any password in it.
+	var bad *url.Error
+	if _, err := url.Parse(address); errors.As(err, &bad) {
+		return "", fmt.Errorf("engine: path %q: %w", path, bad.Err)
+	}
+	return address, nil
 }
 
 // Call sends one request and returns the response. A non-2xx status is not an error here.
@@ -150,7 +165,7 @@ func (s *Session) Call(ctx context.Context, req Request) (core.Output, error) {
 		return core.Output{}, ErrSessionResolved
 	}
 	s.seq++
-	url, err := s.URL(req.Path)
+	address, err := s.address(req.Path)
 	if err != nil {
 		return core.Output{}, err
 	}
@@ -161,7 +176,7 @@ func (s *Session) Call(ctx context.Context, req Request) (core.Output, error) {
 	spec := s.spec
 	spec.Env = maps.Clone(s.spec.Env) // a driver may write to its spec; later calls must not see it
 	spec.Tags = maps.Clone(s.spec.Tags)
-	spec.HTTP = core.HTTPSpec{URL: url, Method: req.Method, Headers: headers}
+	spec.HTTP = core.HTTPSpec{URL: address, Method: req.Method, Headers: headers}
 	spec.Input = req.Body
 	if req.Untraced {
 		spec.RunID, spec.Tags = "", nil
@@ -176,7 +191,7 @@ func (s *Session) Call(ctx context.Context, req Request) (core.Output, error) {
 	start := time.Now()
 	res, err := s.drv.Run(run, spec)
 	release()
-	s.eng.logger.InfoContext(ctx, "chain.call", "seq", s.seq, "method", req.Method, "url", url,
+	s.eng.logger.InfoContext(ctx, "chain.call", "seq", s.seq, "method", req.Method, "url", core.RedactURL(address),
 		"status", res.Output.Status, "duration", time.Since(start), "untraced", req.Untraced)
 	if err == nil {
 		return res.Output, nil
@@ -184,7 +199,7 @@ func (s *Session) Call(ctx context.Context, req Request) (core.Output, error) {
 	if werr := budgetTimeout(ctx, run, s.name, "call", s.target.Budget); werr != nil {
 		return core.Output{}, werr
 	}
-	return core.Output{}, fmt.Errorf("engine: call %s %s: %w", req.Method, url, err)
+	return core.Output{}, fmt.Errorf("engine: call %s %s: %w", req.Method, core.RedactURL(address), err)
 }
 
 // headers returns the target's headers with the request's own applied over them. Names are
