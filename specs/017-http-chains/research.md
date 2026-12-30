@@ -781,3 +781,93 @@ Choices that differ from the spec's text:
   another path`. With an empty `id`, `DELETE /things/{{id}}` would otherwise reach the route
   of the whole collection. The orchestrator decided this after #71. An empty segment that the
   author wrote, as in `/a//b`, is still sent.
+
+## Ticket #73: eventflow proof
+
+All seven guards of the spec's item 20 table, mutated again on the finished code, done as
+for #67.
+
+- (a) Call injects a run id every time
+  - VERIFY: Ran `TestChainMeta/\(a\)` — Result: FAIL (chain_meta_test.go:359: scenario failed: ["shape failed: expected exactly 2 spans matching {span.name=POST /things}, found 1"])
+  - VERIFY: Ran `TestChainMeta/\(a\)` after the revert — Result: PASS
+- (b) drop the status rule
+  - VERIFY: Ran `TestChainMeta/\(b\)` — Result: FAIL (chain_meta_test.go:362: Pass = true, reasons = ""; want a failure containing "call #2: GET http://127.0.0.1:PORT/missing returned 404, expected 2xx" chain_meta_test.go:36)
+  - VERIFY: Ran `TestChainMeta/\(b\)` after the revert — Result: PASS
+- (c) drop the undefined-var rule
+  - VERIFY: Ran `TestChainMeta/\(c\)` — Result: FAIL (chain_meta_test.go:362: Pass = false, reasons = "call #2: path part: {{nope}} is not defined"; want a failure containing "scenario-init: undefined-var: step \"I send GET )
+  - VERIFY: Ran `TestChainMeta/\(c\)` after the revert — Result: PASS
+- (d) the poll returns success at its deadline
+  - VERIFY: Ran `TestChainMeta/\(d\)` — Result: FAIL (chain_meta_test.go:362: Pass = true, reasons = ""; want a failure containing "call #2: poll GET http://127.0.0.1:PORT/things/7: timed out after 1s (5 attempts); statuses )
+  - VERIFY: Ran `TestChainMeta/\(d\)` after the revert — Result: PASS
+- (e) drop the reserved-header check
+  - VERIFY: Ran `TestChainMeta/\(e\)` — Result: FAIL (chain_meta_test.go:362: Pass = true, reasons = ""; want a failure containing "call #1: POST http://127.0.0.1:PORT/things: engine: request header \"Baggage\" is reserved f)
+  - VERIFY: Ran `TestChainMeta/\(e\)` after the revert — Result: PASS
+- (f) drop the drive-after-trace rule
+  - VERIFY: Ran `TestChainMeta/\(f\)` — Result: FAIL (chain_meta_test.go:362: Pass = false, reasons = "call #2: GET http://127.0.0.1:PORT/things/7: engine: session already resolved"; want a failure containing "scenario-init:)
+  - VERIFY: Ran `TestChainMeta/\(f\)` after the revert — Result: PASS
+- (g) poll attempts carry the run id
+  - VERIFY: Ran `TestChainMeta/\(g\)` — Result: FAIL (chain_meta_test.go:359: scenario failed: ["shape failed: expected exactly 1 spans matching {service.name=api}, found 4"] chain_meta_test.go:368: 4 requests carried a run )
+  - VERIFY: Ran `TestChainMeta/\(g\)` after the revert — Result: PASS
+
+### First `verify.sh` run
+
+The first full run had no `WRONG` line. It used the `want` texts of item 23 (`shipping`,
+`rejected`). The first failure reason of each new `CASES` row:
+
+| Defect | Scenario | Reason |
+|---|---|---|
+| `ship_unpaid` | `@chain_declined` | `sequence failed: forbidden service "shipping" was called` |
+| `late_ship_unpaid` | `@chain_declined` | `sequence failed: forbidden service "shipping" was called` |
+| `oversell` | `@chain_rejected` | `result failed: result json-subset: want "{\"status\": \"rejected\"}" not a subset of got "{\"orderId\":\"ZNWICHNNT5AYIRML26V57QI6UC\",\"status\":\"shipped\"}\n"` |
+
+None is a timeout. The `want` texts were then made specific to these reasons, because the
+error of a ledger timeout names `shipping` as well.
+
+### The ledger wait and the late shipment
+
+Runs against eventflow with `BUG=late_ship_unpaid`. The settle runs use the same target with
+`completeness: { mode: settle, settle: "5s" }`. The probe is `@chain_declined` with other
+assertions: `cancelled`, `exactly 1 span matches "span.kind=SPAN_KIND_SERVER"` and
+`exactly 1 span matches "span.name=shipment.create"`.
+
+| Scenario | Shipping | Ledger | Settle 5s |
+|---|---|---|---|
+| probe | idle | passed, 13s | failed, 8s: `expected exactly 1 spans matching {span.name=shipment.create}, found 0` |
+| `@chain_declined` | idle | failed, 14s: `forbidden service "shipping" was called` | failed, 5s, same reason |
+| `@chain_declined` | two orders ahead | failed, 37s: `forbidden service "shipping" was called` | **passed**, 6s |
+
+- The ledger wait brings the late shipment into the judged trace. In the trace of the idle
+  `@chain_declined` ledger run (`8a6c8886-4bda-40ac-aea2-bb36e3336b57`), `shipment.create`
+  starts 12.018s after the POST. The poll had ended after about 0.2s.
+- With shipping idle, `@chain_declined` does not need that wait: the `receive
+  inventory.reserved` span of shipping was there 9ms after the POST. So the
+  `late_ship_unpaid` chain row of `verify.sh` does not prove the wait. The probe and the
+  backlog runs do.
+
+### Poll attempts
+
+- That trace has 36 spans, one of kind SERVER (`POST /orders`), and none from a poll. This
+  alone proves little, because eventflow does not trace `GET /orders/{id}`.
+- A logging proxy in front of the API showed the cause that Mentat controls: the POST
+  carried `baggage: test.run.id=<run id>`, and none of the three poll attempts of two runs had a
+  `baggage` header. Guard (g) covers the same on a server that would record them.
+- Without the declaration, `GET /orders/does-not-exist` failed the send:
+  `call #1: GET http://127.0.0.1:18090/orders/does-not-exist returned 404, expected 2xx; declare
+  it with "the next response has status 404"`. The console output of that run showed the value
+  of its header step, and its JSON report did not.
+
+### Final `verify.sh` run and the baseline
+
+Full output with the final `want` texts, exit code on the last line:
+[research/verify-after.txt](./research/verify-after.txt). It has no `WRONG` line.
+
+- All 12 `orders.feature` rows have the status and label of the baseline, and a reason that
+  still contains the row's `want` text. The failed scenarios are the same too; only their
+  order varies.
+- The new lines are `healthy chain.feature` and the three new `CASES` rows. Their reasons
+  are those of the first run, apart from the order id.
+- `ship_unpaid` can also fail `@chain_shipped`, which no row checks. It did in the first run,
+  not in the final one, and in 2 of 6 extra runs: once on the order of the services, and once
+  on the poll timeout, with the order at `paid`. Shipping and payment race, and a late `paid`
+  replaces `shipped`. `@chain_declined` is not affected, because `shipped` and `cancelled`
+  both end its poll.
