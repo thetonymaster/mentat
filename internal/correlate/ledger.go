@@ -175,6 +175,8 @@ func ledgerOpenSummary(open []string) string {
 // Further rules: each span holds at most one ledger role (publish, route, receive,
 // process); no two PRODUCER spans share a message id; and an operation type that is
 // "receive" or "process" only up to case or surrounding space is refused.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func ledgerContractViolations(m *trace.Trace) []string {
 	var out []string
 	missing := func(s *trace.Span, role string, keys ...string) {
@@ -231,6 +233,8 @@ func ledgerContractViolations(m *trace.Trace) []string {
 	}
 	return out
 }
+
+//revive:enable:max-control-nesting
 
 // ledgerRoles lists the ledger roles a span holds, in the fixed order publish,
 // route, receive, process.

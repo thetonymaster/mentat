@@ -480,6 +480,8 @@ func (e *Engine) DriveN(ctx context.Context, target string, args []string, n int
 // harness failure on an iteration becomes a typed failed sample (not an aborted
 // batch); a structural error aborts. Serial by default; parallel iterations each
 // acquire the existing per-target semaphore, with results collected by index.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func (e *Engine) DriveNInput(ctx context.Context, target string, args []string, input string, n int, parallel bool) ([]core.Evidence, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("engine: DriveN needs n>=1, got %d", n)
@@ -563,3 +565,5 @@ func (e *Engine) DriveNInput(ctx context.Context, target string, args []string, 
 	}
 	return evs, nil
 }
+
+//revive:enable:max-control-nesting

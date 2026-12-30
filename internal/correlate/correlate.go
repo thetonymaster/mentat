@@ -165,219 +165,29 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 	if req.Contract.Mode == "ledger" && req.Contract.Settle != 0 {
 		return nil, fmt.Errorf("correlate: run %q: ledger mode has no settle window, got settle %v", runID, req.Contract.Settle)
 	}
-	start := time.Now()
-	deadline := start.Add(c.poll.Timeout)
+	st := newResolveState(c.poll.Timeout)
 	c.logger.InfoContext(ctx, "resolve.start", "run_id", runID, "store_endpoint", c.endpoint, "query", traceQLByRunID(runID))
-	round := 0
-	stable := 0
-	lastSpanCount := -1
-	lastRefsKey := ""
-	cache := map[string]*refObservation{}
-	// Byte-churn diagnostics (FR-002 guard): resets caused by payload byte
-	// changes while the merged span count stayed constant are counted and named
-	// in the unstable-at-deadline error, so store-side byte churn is diagnosable
-	// as such rather than mistaken for a growing trace.
-	churnResets, churnSpanCount := 0, 0
-	// Ledger mode: how long after Resolve entry the ledger was last observed to
-	// close (it reopens if a later round adds an obligation); -1 while open.
-	// Named in the deadline error when the ledger closed but the trace never
-	// stabilised, so the message says what the run was — and was not — waiting on.
-	ledgerClosedAfter := time.Duration(-1)
 
 	for {
-		round++
+		st.round++
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("correlate: context cancelled resolving run %q: %w", runID, err)
 		}
-
-		refs, err := store.Query(ctx, core.TraceQuery{Tag: "test.run.id", Value: runID})
-		if err != nil {
-			return nil, fmt.Errorf("correlate: query tag=%q value=%q: %w", "test.run.id", runID, err)
-		}
-		refs = canonicalRefs(refs)
-
-		bytesChanged, err := observeRefs(ctx, store, refs, cache)
+		obs, err := c.observeRound(ctx, store, runID, st)
 		if err != nil {
 			return nil, err
 		}
-		// A changed ref SET is a changed observation too: a trace appearing or
-		// disappearing changes the merged forest even at equal span counts.
-		key := refsKey(refs)
-		refSetChanged := key != lastRefsKey
-		lastRefsKey = key
-		changed := bytesChanged || refSetChanged
-
-		m := mergeRefs(runID, refs, cache)
-		count := len(m.Spans)
-
-		// Feature-008 strict mode (008 T022): a per-round scan of the merged forest
-		// for the test.span.count sentinel supersedes the settle window entirely
-		// (data-model "State machine per poll round"). The SUT declares the whole
-		// forest's self-inclusive span count in one span; resolution concludes ONLY
-		// at exact equality, and every mismatch is a distinct hard error — never a
-		// verdict over partial evidence (invariant §4). This is a wholly separate
-		// termination path from the settle/002 gate below, keyed on Mode; settle-mode
-		// callers never enter it, so their behaviour (and the 002 gate) is untouched.
+		var m *trace.Trace
+		// Feature-008 strict mode (008 T022) is a wholly separate termination path
+		// from the settle/002 gate, keyed on Mode; settle-mode callers never enter
+		// it, so their behaviour (and the 002 gate) is untouched.
 		if req.Contract.Mode == "strict" {
-			sentinels := sentinelSpans(m)
-			// declared is parsed ONCE, in case 1 (the confirmed single sentinel), and
-			// reused by the deadline path below — the deadline's count-short branch is
-			// reachable only with exactly one sentinel that parsed here.
-			var declared int
-			switch len(sentinels) {
-			case 0:
-				// No declaration observed yet. The sentinel may arrive in any later
-				// batch (contracts §2), so keep polling; concluding "no sentinel" from
-				// this partial forest would false-fail a still-exporting run. Only the
-				// deadline turns this into the missing-sentinel hard error.
-			case 1:
-				d, ok := sentinels[0].AttrInt(completenessSentinelKey)
-				if !ok {
-					// The sentinel key is present (sentinelSpans matched it) but its
-					// value is non-integer. Discarding the ok bool here would yield a
-					// silent declared=0 and a misleading "exceed …=0" / "of 0 declared"
-					// error — a silent fallback (Constitution IV / FR-013). Name the run,
-					// the sentinel span, and the raw value instead.
-					return nil, fmt.Errorf("correlate: run %q: strict mode: sentinel span %s has non-integer test.span.count=%q", runID, sentinels[0].ID, sentinels[0].Attr(completenessSentinelKey))
-				}
-				declared = d
-				switch {
-				case count > declared:
-					// The run emitted more spans than it declared: the declaration is
-					// violated, so hard-error immediately.
-					return nil, fmt.Errorf("correlate: run %q: strict mode: %d spans exceed declared test.span.count=%d", runID, count, declared)
-				case count == declared:
-					c.logger.InfoContext(ctx, "resolve.done", "run_id", runID, "spans", len(m.Spans), "roots", len(m.Roots), "rounds", round, "elapsed", time.Since(start), "mode", "strict")
-					return m, nil
-				}
-				// count < declared: the run is still flushing toward its declared total;
-				// keep polling until it reaches equality or the deadline fires.
-			default:
-				// ≥2 sentinels: which count is authoritative? Ambiguous declaration —
-				// hard-error immediately, naming the offending span ids.
-				return nil, fmt.Errorf("correlate: run %q: strict mode: %d sentinel spans found (want exactly 1): [%s]", runID, len(sentinels), strings.Join(sentinelIDs(sentinels), ", "))
-			}
-			c.logger.DebugContext(ctx, "resolve.poll", "round", round, "spans_seen", count, "sentinels", len(sentinels))
-
-			if time.Now().After(deadline) {
-				if count == 0 {
-					// Zero spans at timeout keeps the UNCHANGED cross-mode not-found error
-					// (data-model "all modes → zero spans → hard error (unchanged)"): the
-					// trace never arrived, so the "where is it" triage checklist applies —
-					// strict does not shadow it with a missing-sentinel message.
-					return nil, fmt.Errorf("correlate: no trace for run %q within %v (0 spans seen)%s%s", runID, c.poll.Timeout, c.storeQueryLines(runID), zeroSpanChecklist)
-				}
-				if len(sentinels) == 0 {
-					return nil, fmt.Errorf("correlate: run %q: strict mode: no test.span.count sentinel found within %v (%d spans seen)", runID, c.poll.Timeout, count)
-				}
-				// declared was parsed (and validated non-zero-ok) in case 1 above; this
-				// branch is reached only with exactly one sentinel, so reuse it.
-				return nil, fmt.Errorf("correlate: run %q: strict mode: %d of %d declared spans within %v", runID, count, declared, c.poll.Timeout)
-			}
-			select {
-			case <-ctx.Done():
-				return nil, fmt.Errorf("correlate: context cancelled resolving run %q: %w", runID, ctx.Err())
-			case <-time.After(c.poll.Interval):
-			}
-			continue
-		}
-
-		if !changed && count > 0 {
-			stable++
+			m, err = c.strictRound(ctx, runID, st, obs)
 		} else {
-			if bytesChanged && count > 0 && count == lastSpanCount {
-				churnResets++
-				churnSpanCount = count
-			}
-			stable = 0
+			m, err = c.settleRound(ctx, runID, req.Contract, st, obs)
 		}
-		c.logger.DebugContext(ctx, "resolve.poll", "round", round, "spans_seen", count, "stable_streak", stable)
-		// Feature-002 stability gate: the observation is stable for StableFor rounds.
-		stabilityMet := !changed && count > 0 && stable >= c.poll.StableFor
-		// Feature-008 settle barrier (settle mode, 008 T010): a live resolution may
-		// CONCLUDE only once the settle window measured from Resolve entry (=
-		// drive-return, the engine calls this synchronously) has elapsed AND the 002
-		// stability gate holds. The settle window is an ADDITIVE condition over the
-		// unchanged 002 gate, never a replacement. Settle == 0 makes the window check
-		// vacuously true, so this reduces byte-for-byte to the pre-008, 002-only
-		// behaviour existing callers rely on. Late spans arriving inside the window
-		// change the payload bytes, reset the 002 gate, and are therefore included in
-		// the returned forest. (Strict mode — the test.span.count sentinel — is a
-		// later task, 008 T022; it is not handled here.)
-		// Ledger mode: the run's obligation ledger must ALSO be closed (rules (a)-(e)
-		// on ledgerOpen: every publish routed, every routed queue processed, every
-		// receive processed, every consumed message covered by a route, every process
-		// under its receive). Settle mode
-		// never computes it, so open stays nil and the condition below is unchanged.
-		// A ledger span missing the attributes the ledger rule reads is a structural
-		// violation, not an open item: attributes are fixed at export, so waiting
-		// cannot repair it, and ignoring it would let an un-instrumented SUT conclude
-		// on the stability gate alone. Hard-error immediately.
-		var open []string
-		if req.Contract.Mode == "ledger" {
-			if bad := ledgerContractViolations(m); len(bad) > 0 {
-				return nil, fmt.Errorf("correlate: run %q: ledger mode: %d span(s) break the ledger span contract: %s", runID, len(bad), ledgerOpenSummary(bad))
-			}
-			open = ledgerOpen(m)
-			switch {
-			case len(open) > 0:
-				ledgerClosedAfter = -1
-			case ledgerClosedAfter < 0:
-				ledgerClosedAfter = time.Since(start)
-			}
-		}
-		if stabilityMet && time.Since(start) >= req.Contract.Settle && len(open) == 0 {
-			// The returned forests were decoded from exactly the bytes the
-			// stable observations hashed — no re-fetch, no re-decode.
-			c.logger.InfoContext(ctx, "resolve.done", "run_id", runID, "spans", len(m.Spans), "roots", len(m.Roots), "rounds", round, "elapsed", time.Since(start))
-			return m, nil
-		}
-		lastSpanCount = count
-
-		if time.Now().After(deadline) {
-			if count == 0 {
-				return nil, fmt.Errorf("correlate: no trace for run %q within %v (0 spans seen)%s%s", runID, c.poll.Timeout, c.storeQueryLines(runID), zeroSpanChecklist)
-			}
-			// Ledger mode with obligations still open: name them (capped) and their
-			// count. A closed-but-unstable ledger skips the settle branch (ledger mode
-			// carries Settle == 0) and gets the ledger wording of the 002 error below.
-			if len(open) > 0 {
-				return nil, fmt.Errorf("correlate: run %q: ledger open within %v: %d open item(s): %s (spans seen: %d)%s", runID, c.poll.Timeout, len(open), ledgerOpenSummary(open), count, c.storeQueryLines(runID))
-			}
-			// Settle mode with a non-zero window (008 FR-013): the completeness
-			// barrier — not the bare 002 gate — is what remained unmet, so name the
-			// unsatisfied barrier per contracts §4. Which one depends on whether the
-			// window itself has yet to elapse (spans may still be flushing) or the
-			// window elapsed but the span count never stabilised. Settle == 0 falls
-			// through to the byte-identical feature-002 unstable-at-deadline error
-			// below, so no pre-008 caller sees a message change.
-			if req.Contract.Settle > 0 {
-				waitingOn := "span-count stability"
-				if remaining := req.Contract.Settle - time.Since(start); remaining > 0 {
-					waitingOn = fmt.Sprintf("settle window (%v remaining)", remaining)
-				}
-				return nil, fmt.Errorf("correlate: run %q: completeness not reached within %v: waiting on %s (spans seen: %d)%s", runID, c.poll.Timeout, waitingOn, count, c.storeQueryLines(runID))
-			}
-			// Spans present but never observed stable: the trace was still growing at
-			// the deadline. Returning it best-effort (audit A3) risks running
-			// comparators against a partial forest, so this is a hard error naming the
-			// run, the last span count, the stability progress, and the timeout
-			// (invariant §4 — no silent fallbacks). Resets caused by byte churn at a
-			// constant span count are named explicitly (Clarifications 2026-07-11).
-			msg := fmt.Sprintf("correlate: run %q unstable at deadline: %d spans, %d/%d stable iterations within %v", runID, count, stable, c.poll.StableFor, c.poll.Timeout)
-			if req.Contract.Mode == "ledger" {
-				// The ledger is closed here (open items returned above): name that, and
-				// when, so the 002 wording does not hide that the run waited on it.
-				msg = fmt.Sprintf("correlate: run %q: ledger closed after %v; trace still changing at the deadline: %d spans, %d/%d stable iterations within %v", runID, ledgerClosedAfter.Round(time.Millisecond), count, stable, c.poll.StableFor, c.poll.Timeout)
-			}
-			if churnResets > 0 {
-				msg += fmt.Sprintf("; payload hash changed %d times with span count constant at %d", churnResets, churnSpanCount)
-			}
-			// FR-003: name the store and query so the failure is diagnosable from
-			// the message alone — but NO checklist: the trace exists (spans
-			// present), so this is a stability problem, not a "where is it" one.
-			msg += c.storeQueryLines(runID)
-			return nil, errors.New(msg)
+		if err != nil || m != nil {
+			return m, err
 		}
 		select {
 		case <-ctx.Done():
@@ -385,6 +195,263 @@ func (c *correlator) Resolve(ctx context.Context, store core.TraceStore, req cor
 		case <-time.After(c.poll.Interval):
 		}
 	}
+}
+
+// resolveState is the poll loop's memory across the rounds of one Resolve call.
+type resolveState struct {
+	start, deadline time.Time
+	round           int
+	stable          int // consecutive stable rounds (feature-002 gate)
+	lastSpanCount   int
+	lastRefsKey     string
+	cache           map[string]*refObservation
+	// Byte-churn diagnostics (FR-002 guard): resets caused by payload byte
+	// changes while the merged span count stayed constant are counted and named
+	// in the unstable-at-deadline error, so store-side byte churn is diagnosable
+	// as such rather than mistaken for a growing trace.
+	churnResets, churnSpanCount int
+	// Ledger mode: how long after Resolve entry the ledger was last observed to
+	// close (it reopens if a later round adds an obligation); -1 while open.
+	// Named in the deadline error when the ledger closed but the trace never
+	// stabilised, so the message says what the run was — and was not — waiting on.
+	ledgerClosedAfter time.Duration
+}
+
+func newResolveState(timeout time.Duration) *resolveState {
+	start := time.Now()
+	return &resolveState{
+		start:             start,
+		deadline:          start.Add(timeout),
+		lastSpanCount:     -1,
+		cache:             map[string]*refObservation{},
+		ledgerClosedAfter: -1,
+	}
+}
+
+// roundObservation is what one poll round saw: the merged forest and whether
+// it changed since the previous round.
+type roundObservation struct {
+	m            *trace.Trace
+	count        int  // len(m.Spans)
+	bytesChanged bool // some ref's payload bytes changed
+	changed      bool // bytesChanged, or the ref set itself changed
+}
+
+// observeRound queries the store, fetches changed payloads and merges the forest.
+func (c *correlator) observeRound(ctx context.Context, store core.TraceStore, runID string, st *resolveState) (roundObservation, error) {
+	refs, err := store.Query(ctx, core.TraceQuery{Tag: "test.run.id", Value: runID})
+	if err != nil {
+		return roundObservation{}, fmt.Errorf("correlate: query tag=%q value=%q: %w", "test.run.id", runID, err)
+	}
+	refs = canonicalRefs(refs)
+
+	bytesChanged, err := observeRefs(ctx, store, refs, st.cache)
+	if err != nil {
+		return roundObservation{}, err
+	}
+	// A changed ref SET is a changed observation too: a trace appearing or
+	// disappearing changes the merged forest even at equal span counts.
+	key := refsKey(refs)
+	refSetChanged := key != st.lastRefsKey
+	st.lastRefsKey = key
+
+	m := mergeRefs(runID, refs, st.cache)
+	return roundObservation{m: m, count: len(m.Spans), bytesChanged: bytesChanged, changed: bytesChanged || refSetChanged}, nil
+}
+
+// strictRound runs one strict-mode round (008 T022): a scan of the merged forest
+// for the test.span.count sentinel supersedes the settle window entirely
+// (data-model "State machine per poll round"). The SUT declares the whole
+// forest's self-inclusive span count in one span; resolution concludes ONLY at
+// exact equality, and every mismatch is a distinct hard error — never a verdict
+// over partial evidence (invariant §4). It returns the forest when resolution
+// concludes, an error when it fails, and (nil, nil) to keep polling.
+func (c *correlator) strictRound(ctx context.Context, runID string, st *resolveState, obs roundObservation) (*trace.Trace, error) {
+	m, count := obs.m, obs.count
+	sentinels := sentinelSpans(m)
+	// declared is parsed ONCE, in case 1 (the confirmed single sentinel), and
+	// reused by the deadline path below — the deadline's count-short branch is
+	// reachable only with exactly one sentinel that parsed here.
+	var declared int
+	switch len(sentinels) {
+	case 0:
+		// No declaration observed yet. The sentinel may arrive in any later
+		// batch (contracts §2), so keep polling; concluding "no sentinel" from
+		// this partial forest would false-fail a still-exporting run. Only the
+		// deadline turns this into the missing-sentinel hard error.
+	case 1:
+		d, ok := sentinels[0].AttrInt(completenessSentinelKey)
+		if !ok {
+			// The sentinel key is present (sentinelSpans matched it) but its
+			// value is non-integer. Discarding the ok bool here would yield a
+			// silent declared=0 and a misleading "exceed …=0" / "of 0 declared"
+			// error — a silent fallback (Constitution IV / FR-013). Name the run,
+			// the sentinel span, and the raw value instead.
+			return nil, fmt.Errorf("correlate: run %q: strict mode: sentinel span %s has non-integer test.span.count=%q", runID, sentinels[0].ID, sentinels[0].Attr(completenessSentinelKey))
+		}
+		declared = d
+		switch {
+		case count > declared:
+			// The run emitted more spans than it declared: the declaration is
+			// violated, so hard-error immediately.
+			return nil, fmt.Errorf("correlate: run %q: strict mode: %d spans exceed declared test.span.count=%d", runID, count, declared)
+		case count == declared:
+			c.logger.InfoContext(ctx, "resolve.done", "run_id", runID, "spans", len(m.Spans), "roots", len(m.Roots), "rounds", st.round, "elapsed", time.Since(st.start), "mode", "strict")
+			return m, nil
+		}
+		// count < declared: the run is still flushing toward its declared total;
+		// keep polling until it reaches equality or the deadline fires.
+	default:
+		// ≥2 sentinels: which count is authoritative? Ambiguous declaration —
+		// hard-error immediately, naming the offending span ids.
+		return nil, fmt.Errorf("correlate: run %q: strict mode: %d sentinel spans found (want exactly 1): [%s]", runID, len(sentinels), strings.Join(sentinelIDs(sentinels), ", "))
+	}
+	c.logger.DebugContext(ctx, "resolve.poll", "round", st.round, "spans_seen", count, "sentinels", len(sentinels))
+
+	if !time.Now().After(st.deadline) {
+		return nil, nil
+	}
+	if count == 0 {
+		// Zero spans at timeout keeps the UNCHANGED cross-mode not-found error
+		// (data-model "all modes → zero spans → hard error (unchanged)"): the
+		// trace never arrived, so the "where is it" triage checklist applies —
+		// strict does not shadow it with a missing-sentinel message.
+		return nil, c.notFoundErr(runID)
+	}
+	if len(sentinels) == 0 {
+		return nil, fmt.Errorf("correlate: run %q: strict mode: no test.span.count sentinel found within %v (%d spans seen)", runID, c.poll.Timeout, count)
+	}
+	// declared was parsed (and validated non-zero-ok) in case 1 above; this
+	// branch is reached only with exactly one sentinel, so reuse it.
+	return nil, fmt.Errorf("correlate: run %q: strict mode: %d of %d declared spans within %v", runID, count, declared, c.poll.Timeout)
+}
+
+// settleRound runs one settle- or ledger-mode round. Same return contract as
+// strictRound: the forest on conclusion, an error on failure, (nil, nil) to poll on.
+func (c *correlator) settleRound(ctx context.Context, runID string, contract core.CompletenessContract, st *resolveState, obs roundObservation) (*trace.Trace, error) {
+	m, count := obs.m, obs.count
+	st.recordStability(obs)
+	c.logger.DebugContext(ctx, "resolve.poll", "round", st.round, "spans_seen", count, "stable_streak", st.stable)
+	// Feature-002 stability gate: the observation is stable for StableFor rounds.
+	stabilityMet := !obs.changed && count > 0 && st.stable >= c.poll.StableFor
+	// Feature-008 settle barrier (settle mode, 008 T010): a live resolution may
+	// CONCLUDE only once the settle window measured from Resolve entry (=
+	// drive-return, the engine calls this synchronously) has elapsed AND the 002
+	// stability gate holds. The settle window is an ADDITIVE condition over the
+	// unchanged 002 gate, never a replacement. Settle == 0 makes the window check
+	// vacuously true, so this reduces byte-for-byte to the pre-008, 002-only
+	// behaviour existing callers rely on. Late spans arriving inside the window
+	// change the payload bytes, reset the 002 gate, and are therefore included in
+	// the returned forest.
+	open, err := st.ledgerRound(runID, contract, m)
+	if err != nil {
+		return nil, err
+	}
+	if stabilityMet && time.Since(st.start) >= contract.Settle && len(open) == 0 {
+		// The returned forests were decoded from exactly the bytes the
+		// stable observations hashed — no re-fetch, no re-decode.
+		c.logger.InfoContext(ctx, "resolve.done", "run_id", runID, "spans", len(m.Spans), "roots", len(m.Roots), "rounds", st.round, "elapsed", time.Since(st.start))
+		return m, nil
+	}
+	st.lastSpanCount = count
+
+	if !time.Now().After(st.deadline) {
+		return nil, nil
+	}
+	return nil, c.settleDeadlineErr(runID, contract, st, count, open)
+}
+
+// recordStability advances or resets the feature-002 stable streak, counting
+// resets caused by byte churn at a constant span count.
+func (st *resolveState) recordStability(obs roundObservation) {
+	if !obs.changed && obs.count > 0 {
+		st.stable++
+		return
+	}
+	if obs.bytesChanged && obs.count > 0 && obs.count == st.lastSpanCount {
+		st.churnResets++
+		st.churnSpanCount = obs.count
+	}
+	st.stable = 0
+}
+
+// ledgerRound evaluates the obligation ledger in ledger mode and returns its
+// open items; settle mode never computes it, so open stays nil. The ledger must
+// be closed (rules (a)-(e) on ledgerOpen: every publish routed, every routed
+// queue processed, every receive processed, every consumed message covered by a
+// route, every process under its receive). A ledger span missing the attributes
+// the ledger rule reads is a structural violation, not an open item: attributes
+// are fixed at export, so waiting cannot repair it, and ignoring it would let an
+// un-instrumented SUT conclude on the stability gate alone. Hard-error immediately.
+func (st *resolveState) ledgerRound(runID string, contract core.CompletenessContract, m *trace.Trace) ([]string, error) {
+	if contract.Mode != "ledger" {
+		return nil, nil
+	}
+	if bad := ledgerContractViolations(m); len(bad) > 0 {
+		return nil, fmt.Errorf("correlate: run %q: ledger mode: %d span(s) break the ledger span contract: %s", runID, len(bad), ledgerOpenSummary(bad))
+	}
+	open := ledgerOpen(m)
+	switch {
+	case len(open) > 0:
+		st.ledgerClosedAfter = -1
+	case st.ledgerClosedAfter < 0:
+		st.ledgerClosedAfter = time.Since(st.start)
+	}
+	return open, nil
+}
+
+// notFoundErr is the cross-mode zero-spans-at-timeout error, with the
+// "where is it" triage checklist.
+func (c *correlator) notFoundErr(runID string) error {
+	return fmt.Errorf("correlate: no trace for run %q within %v (0 spans seen)%s%s", runID, c.poll.Timeout, c.storeQueryLines(runID), zeroSpanChecklist)
+}
+
+// settleDeadlineErr names what a settle- or ledger-mode run was still waiting
+// on when the deadline fired.
+func (c *correlator) settleDeadlineErr(runID string, contract core.CompletenessContract, st *resolveState, count int, open []string) error {
+	if count == 0 {
+		return c.notFoundErr(runID)
+	}
+	// Ledger mode with obligations still open: name them (capped) and their
+	// count. A closed-but-unstable ledger skips the settle branch (ledger mode
+	// carries Settle == 0) and gets the ledger wording of the 002 error below.
+	if len(open) > 0 {
+		return fmt.Errorf("correlate: run %q: ledger open within %v: %d open item(s): %s (spans seen: %d)%s", runID, c.poll.Timeout, len(open), ledgerOpenSummary(open), count, c.storeQueryLines(runID))
+	}
+	// Settle mode with a non-zero window (008 FR-013): the completeness
+	// barrier — not the bare 002 gate — is what remained unmet, so name the
+	// unsatisfied barrier per contracts §4. Which one depends on whether the
+	// window itself has yet to elapse (spans may still be flushing) or the
+	// window elapsed but the span count never stabilised. Settle == 0 falls
+	// through to the byte-identical feature-002 unstable-at-deadline error
+	// below, so no pre-008 caller sees a message change.
+	if contract.Settle > 0 {
+		waitingOn := "span-count stability"
+		if remaining := contract.Settle - time.Since(st.start); remaining > 0 {
+			waitingOn = fmt.Sprintf("settle window (%v remaining)", remaining)
+		}
+		return fmt.Errorf("correlate: run %q: completeness not reached within %v: waiting on %s (spans seen: %d)%s", runID, c.poll.Timeout, waitingOn, count, c.storeQueryLines(runID))
+	}
+	// Spans present but never observed stable: the trace was still growing at
+	// the deadline. Returning it best-effort (audit A3) risks running
+	// comparators against a partial forest, so this is a hard error naming the
+	// run, the last span count, the stability progress, and the timeout
+	// (invariant §4 — no silent fallbacks). Resets caused by byte churn at a
+	// constant span count are named explicitly (Clarifications 2026-07-11).
+	msg := fmt.Sprintf("correlate: run %q unstable at deadline: %d spans, %d/%d stable iterations within %v", runID, count, st.stable, c.poll.StableFor, c.poll.Timeout)
+	if contract.Mode == "ledger" {
+		// The ledger is closed here (open items returned above): name that, and
+		// when, so the 002 wording does not hide that the run waited on it.
+		msg = fmt.Sprintf("correlate: run %q: ledger closed after %v; trace still changing at the deadline: %d spans, %d/%d stable iterations within %v", runID, st.ledgerClosedAfter.Round(time.Millisecond), count, st.stable, c.poll.StableFor, c.poll.Timeout)
+	}
+	if st.churnResets > 0 {
+		msg += fmt.Sprintf("; payload hash changed %d times with span count constant at %d", st.churnResets, st.churnSpanCount)
+	}
+	// FR-003: name the store and query so the failure is diagnosable from
+	// the message alone — but NO checklist: the trace exists (spans
+	// present), so this is a stability problem, not a "where is it" one.
+	msg += c.storeQueryLines(runID)
+	return errors.New(msg)
 }
 
 // ResolveComplete resolves a KNOWN-COMPLETE (saved/historical) run: one tag

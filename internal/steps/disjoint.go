@@ -286,6 +286,8 @@ func emptyOpSupported(op syntax.EmptyOp) error {
 // different questions: "what can we consume next" (atEnd false) and "can we accept
 // here" (atEnd true). Collapsing them into one closure makes every $-anchored pattern
 // look unsatisfiable.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func (n *nfa) closure(core []uint32, atStart, atEnd bool) map[uint32]bool {
 	seen := make(map[uint32]bool, len(core)*2)
 	out := make(map[uint32]bool, len(core))
@@ -339,6 +341,8 @@ func (n *nfa) closure(core []uint32, atStart, atEnd bool) map[uint32]bool {
 	}
 	return out
 }
+
+//revive:enable:max-control-nesting
 
 // accepts reports whether this NFA can match having consumed exactly the string that
 // led to core.
@@ -678,6 +682,8 @@ func patternOverlapFindings(labelled []LabelledPattern, src Source) ([]Finding, 
 // it, so one pathological pair cannot consume the whole allowance and silence every pair
 // after it; when the allowance runs out, the remaining pairs are reported undecidable
 // WITHOUT being searched, which costs nothing and still tells the author the truth.
+//
+//revive:disable:max-control-nesting baseline 2026-12-21: nesting deeper than 3; flatten, then delete this and the enable below
 func patternOverlapFindingsWithBudget(labelled []LabelledPattern, src Source, budget int) ([]Finding, error) {
 	var out []Finding
 	remaining := budget
@@ -802,6 +808,8 @@ func patternOverlapFindingsWithBudget(labelled []LabelledPattern, src Source, bu
 	}
 	return out, nil
 }
+
+//revive:enable:max-control-nesting
 
 // describeLabelled names a pattern in the author's terms: a contributed phrase is
 // identified by its comparator, because that is what the author can change.

@@ -65,7 +65,7 @@ var verdictSchema = map[string]any{
 
 // Judge renders one semantic verdict over req.Candidate vs req.Expected.
 func (j *claudeJudge) Judge(ctx context.Context, req core.JudgeRequest) (core.JudgeVerdict, error) {
-	if strings.TrimSpace(os.Getenv(apiKeyEnv)) == "" {
+	if strings.TrimSpace(os.Getenv(apiKeyEnv)) == "" { //nolint:forbidigo // baseline 2026-12-21: read in cmd/ and pass the value in
 		return core.JudgeVerdict{}, fmt.Errorf("judge: %s is unset; the Claude judge backend requires an API key", apiKeyEnv)
 	}
 	// A configured temperature on a model that rejects the knob (Opus-tier/Fable)
