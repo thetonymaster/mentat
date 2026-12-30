@@ -24,6 +24,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     shape the next request only. The header replaces the target's header of the same name;
     the status must match exactly. Correlation headers, and headers the HTTP client manages
     (such as `Host`), cannot be set. Errors and reports do not show header values.
+  - `I save "id" from body.id` keeps a value of the latest response, and `{{id}}` puts it
+    into the path, query, header values or JSON body of a later request of the same
+    scenario, escaped for that place. The expression is CEL and may only select, as in
+    `body.items[0].id`. Integers keep every digit; a missing key, null, a list, a map or a
+    number that is not an exact 64-bit integer is an error.
   - A chain is refused on a target that is not HTTP, has no `base_url`, or is in `strict`
     completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
     that also uses an existing drive step. An existing drive step on a `base_url` target
@@ -32,7 +37,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     the same message before it sends anything. The finding classes are `chain-target`,
     `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send after an assertion that
     reads the trace), `trace-without-traced-call`, `unused-request-setup` (a header or
-    status step that no send follows) and `legacy-step-on-base-url`.
+    status step that no send follows), `legacy-step-on-base-url`, `undefined-var` (a
+    `{{name}}` that no earlier step saved), `bad-placeholder` and, for the expression of a
+    save, `bad-cel`.
   - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
     error at load.
   - An HTTP target with neither key now fails with `http.url (one endpoint) or

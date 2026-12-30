@@ -4,7 +4,7 @@
 
 Binds Gherkin to the engine. It owns the built-in step table, registers steps with godog for each scenario, binds phrases contributed by custom comparators, and provides the static checks behind `mentat validate` and `mentat.Validate`. Assertions run in [comparator](../comparator/EGM.md) through the engine; outcomes go to [report](../report/EGM.md).
 
-Source map: `metadata.go` step table and registration; `steps.go` handlers and scenario hooks; `chain.go` HTTP chain handlers; `chain_check.go` chain mistakes found before a run; `phrase.go` contributed phrases; `stepargs.go` docstring and table checks; `precheck.go` findings; `suite.go` feature-file walking; `disjoint.go` pattern overlap.
+Source map: `metadata.go` step table and registration; `steps.go` handlers and scenario hooks; `chain.go` HTTP chain handlers; `substitute.go` saved values in a request; `chain_check.go` chain mistakes found before a run; `phrase.go` contributed phrases; `stepargs.go` docstring and table checks; `precheck.go` findings; `suite.go` feature-file walking; `disjoint.go` pattern overlap.
 
 ## Interface
 
@@ -53,8 +53,9 @@ Scenario execution:
 - Steps dedicated to absence, upper bounds, exact counts or aggregates must use `checkSensitive` or pass `sensitive = true`, because a late span could falsify a pass. Custom comparators and contributed phrases always do. `the run satisfies` and `the run matches shape` are not marked sensitive, whatever they assert.
 - Use the captured scenario context, never a new background context.
 - The sends of a scenario are one HTTP chain: one `engine.Session`, begun by the first send. Each response replaces the evidence, without a trace. The first assertion that needs the trace fetches it through `ensureTrace`, once, and a send after that fails. Rows marked `outputOnly` go through `checkOutput` and never fetch it; `the run satisfies` asks the cel comparator whether its expression reads the trace.
-- A send fails on a non-2xx response, on a `{{` in its path or body, under `@runs(N)` with N above 1, and after an existing drive step. Once a chain has begun, a target step and an existing drive step fail. Errors number the call: `call #2: GET <url> returned 404, expected 2xx`.
-- `ChainFindings` finds chain mistakes from the feature text and the configured targets. `SuiteCheck` reports them all; a run fails the scenario on the first one, before its first step. The handlers still refuse the same mistakes. What a step does comes from its `stepDefs` row, and a contributed phrase counts as reading the trace.
+- A send fails on a non-2xx response, on an unknown or malformed `{{name}}`, under `@runs(N)` with N above 1, and after an existing drive step. Once a chain has begun, a target step and an existing drive step fail. Errors number the call: `call #2: GET <url> returned 404, expected 2xx`.
+- `I save` keeps a value of the latest response in the scenario's `world`. `substitute` puts it into the path, the header values and the body of a later send, escaped for the place it lands in. It never scans a value again, and nothing but a send is scanned at all. Errors never contain a header value.
+- `ChainFindings` finds chain mistakes from the feature text and the configured targets. `SuiteCheck` reports them all; a run fails the scenario on the first one, before its first step. The handlers still refuse the same mistakes, with their own messages. What a step does comes from its `stepDefs` row, and a contributed phrase counts as reading the trace.
 - Request-body steps are rejected for configured targets whose adapter is not `http`.
 - With a judge limit set, exceeding it or recording usage that cannot be priced calls `abort`. In `mentat.Run` that cancels scenarios in flight as well as later ones. The verdict of the scenario that tripped it is unchanged.
 - A comparator that parses an expectation to nil without an error fails the step.
