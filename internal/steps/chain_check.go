@@ -3,6 +3,7 @@ package steps
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	messages "github.com/cucumber/messages/go/v21"
@@ -35,6 +36,13 @@ func chainCEL(eng PrecheckEngine) (celLookup, error) {
 	}
 	return celLookup{cel}, nil
 }
+
+// The chain steps whose text the rules read. They mirror the patterns of their stepDefs rows.
+var (
+	reSendPath = regexp.MustCompile(`^I send (?:GET|POST|PUT|PATCH|DELETE) "([^"]+)"`)
+	reHeader   = regexp.MustCompile(`^the next request has header "([^"]+)" set to "([^"]*)"$`)
+	reSave     = regexp.MustCompile(`^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`)
+)
 
 // chainGroup is the group of the chain rows in stepDefs. A scenario with a step of this
 // group is a chain scenario.
@@ -125,6 +133,7 @@ func ChainFindings(pats StepPatterns, tags []*messages.PickleTag, steps []*messa
 		chainRunsFindings(tags, src),
 		chainTargetFindings(bound, src, targets),
 		chainOrderFindings(bound, src, cel),
+		savedValueFindings(bound, src, cel),
 		unusedSetupFindings(bound, src),
 	)
 }
@@ -235,6 +244,76 @@ func chainOrderFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
 		case !driven && !unsure:
 			out = append(out, st.finding(src, "trace-without-traced-call",
 				`reads the trace, but no earlier "I send" step made a traced call`))
+		}
+	}
+	return out
+}
+
+// template is a part of a request that takes placeholders.
+type template struct{ part, text string }
+
+// templates returns the parts of a request that the step gives.
+func (b boundStep) templates() []template {
+	if b.unknown || !b.isChain() {
+		return nil
+	}
+	if m := reHeader.FindStringSubmatch(b.Text); m != nil {
+		return []template{{partHeader, m[2]}}
+	}
+	m := reSendPath.FindStringSubmatch(b.Text)
+	if m == nil {
+		return nil
+	}
+	out := []template{{partPath, m[1]}}
+	if b.Argument != nil && b.Argument.DocString != nil {
+		out = append(out, template{partBody, b.Argument.DocString.Content})
+	}
+	return out
+}
+
+// save returns the name that an `I save` step defines and its expression.
+func (b boundStep) save() (name, expr string, ok bool) {
+	m := reSave.FindStringSubmatch(b.Text)
+	if b.unknown || m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
+}
+
+// savedValueFindings checks the steps that save values and the requests that use them. An
+// expression is CEL, so it is not scanned for placeholders. One that is refused still
+// defines its name: the uses of it are not further mistakes.
+func savedValueFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
+	var out []Finding
+	saved := map[string]bool{}
+	unsure := false
+	for _, st := range steps {
+		if st.unknown {
+			unsure = true // it may be the step that saves a later name
+			continue
+		}
+		if name, expr, ok := st.save(); ok {
+			saved[name] = true
+			if err := cel.CompileCapture(expr); err != nil {
+				out = append(out, st.finding(src, "bad-cel", "%v", err))
+			}
+			continue
+		}
+		for _, tpl := range st.templates() {
+			out = append(out, placeholderFindings(st, src, tpl, func(name string) bool { return saved[name] || unsure })...)
+		}
+	}
+	return out
+}
+
+func placeholderFindings(st boundStep, src Source, tpl template, defined func(string) bool) []Finding {
+	var out []Finding
+	for _, p := range placeholders(tpl.text) {
+		switch {
+		case p.name == "":
+			out = append(out, st.finding(src, "bad-placeholder", "%s", p.malformed(tpl.part, tpl.text)))
+		case !defined(p.name):
+			out = append(out, st.finding(src, "undefined-var", `uses {{%s}} before any "I save" step defines it`, p.name))
 		}
 	}
 	return out

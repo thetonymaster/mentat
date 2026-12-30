@@ -225,6 +225,13 @@ func TestChainMeta(t *testing.T) {
 			wantRequests: 0,
 		},
 		{
+			name:  "(c) undefined variable",
+			steps: []string{post, `When I send GET "/x/{{nope}}"`},
+			wantReason: `scenario-init: undefined-var: step "I send GET \"/x/{{nope}}\"": ` +
+				`uses {{nope}} before any "I save" step defines it`,
+			wantRequests: 0,
+		},
+		{
 			name: "a saved value in a path, a query, a header and a body",
 			steps: []string{
 				`When I send POST "/things" with body:`, `"""`,

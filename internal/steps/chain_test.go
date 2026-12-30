@@ -213,6 +213,26 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 	}
 }
 
+// TestSavedValuesEndWithTheirScenario runs two scenarios without the static check, which
+// would stop the second one first.
+func TestSavedValuesEndWithTheirScenario(t *testing.T) {
+	t.Parallel()
+	h := newChainHarness(t, nil)
+	const (
+		given = "Given the service target \"api\"\n"
+		use   = "When I send GET \"/things/7?s={{s}}\"\n"
+	)
+	got := runUnchecked(t, h.eng, "Feature: chain\nScenario: saves\n"+given+
+		"When I send GET \"/things/7\"\nAnd I save \"s\" from body.status\n"+use+
+		"Scenario: does not\n"+given+use)
+	if want := `call #1: path part: {{s}} is not defined`; got != want {
+		t.Errorf("failure = %q, want %q", got, want)
+	}
+	if got := h.requests.Load(); got != 2 {
+		t.Errorf("the system under test received %d requests, want 2", got)
+	}
+}
+
 // TestCaptureKeepsTheLatestValue covers what a capture leaves behind: the value of its last
 // use, and nothing when it fails.
 func TestCaptureKeepsTheLatestValue(t *testing.T) {
@@ -785,6 +805,16 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 			name:      "setup step without a send",
 			steps:     given + send + "Given the next request has header \"Authorization\" set to \"s3cret\"\n",
 			wantClass: "unused-request-setup", want: `unused-request-setup: step "` + redacted + `": no "I send"`,
+		},
+		{
+			name:      "undefined name in the value",
+			steps:     given + "Given the next request has header \"Authorization\" set to \"s3cret {{nope}}\"\n" + send,
+			wantClass: "undefined-var", want: `undefined-var: step "` + redacted + `": uses {{nope}}`,
+		},
+		{
+			name:      "malformed placeholder in the value",
+			steps:     given + "Given the next request has header \"Authorization\" set to \"{{s3cret}\"\n" + send,
+			wantClass: "bad-placeholder", want: `bad-placeholder: step "` + redacted + `": "{{" does not start`,
 		},
 	}
 	for _, tt := range tests {

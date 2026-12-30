@@ -28,7 +28,7 @@ func mustMkdir(t *testing.T, dir string) {
 	}
 }
 
-// defectsFeature seeds six authoring defect references at known lines:
+// defectsFeature seeds authoring defect references at known lines:
 //
 //	line 3: unknown target ("ghost" is not a configured target)
 //	line 5: unbound step  ("the moon is made of cheese" matches no metadata pattern)
@@ -38,6 +38,9 @@ func mustMkdir(t *testing.T, dir string) {
 //	        is skipped (a load failure must not balloon into false unknown-shapes).
 //	line 8: step argument  (a bound step carrying a docstring it does not declare)
 //	line 17: HTTP chain    (a request after the step that read the trace)
+//	line 21: HTTP chain    ({{nope}} is used but never saved)
+//	line 22: HTTP chain    (a saved value may not be computed)
+//	line 23: HTTP chain    ("{{n" is not a placeholder)
 //
 // The step on line 8 is BOUND and its assertion is fine — the defect is that it carries a
 // docstring the step's handler never declared. The runner would discard it in silence and
@@ -62,6 +65,12 @@ const defectsFeature = `Feature: defects
     When I send GET "/things/7"
     Then no span has status "ERROR"
     When I send GET "/things/8"
+
+  Scenario: a chain that uses a name it never saved
+    Given the service target "api"
+    When I send GET "/things/{{nope}}"
+    And I save "n" from size(bodyText)
+    And I send GET "/things/{{n"
 `
 
 // cleanTagged is defect-free: known target, valid @runs tag, valid aggregate CEL.
@@ -75,7 +84,7 @@ Feature: tagged
 `
 
 // seedDefectCorpus writes a valid config, a MALFORMED expectations file (the
-// config/expectations defect class), and the six-defect feature. It returns the
+// config/expectations defect class), and the defects feature. It returns the
 // config path and the features dir. The Tempo endpoint is deliberately
 // unreachable — validate must never dial it (no network by construction).
 func seedDefectCorpus(t *testing.T) (cfgPath, featuresDir, expDir string) {
@@ -138,7 +147,7 @@ func TestValidateCollectsAllFindings(t *testing.T) {
 	}
 
 	got := classesIn(out.String())
-	for _, class := range []string{"unbound-step", "bad-cel", "unknown-target", "expectations", "step-argument", "drive-after-trace"} {
+	for _, class := range []string{"unbound-step", "bad-cel", "unknown-target", "expectations", "step-argument", "drive-after-trace", "undefined-var", "bad-placeholder"} {
 		if !got[class] {
 			t.Errorf("missing finding class %q in output:\n%s", class, out.String())
 		}
@@ -161,11 +170,17 @@ func TestValidateCollectsAllFindings(t *testing.T) {
 		"step-argument": 8,
 		// Reported by the chain check alone: every step of that scenario is otherwise fine.
 		"drive-after-trace": 17,
+		"undefined-var":     21,
+		"bad-placeholder":   23,
 	}
 	for class, line := range wantLines {
 		if !hasFindingAtLine(out.String(), featuresDir, class, line) {
 			t.Errorf("expected %s finding at line %d\n%s", class, line, out.String())
 		}
+	}
+	// A second bad-cel: line 6 is an assertion, this one is a chain step.
+	if !hasFindingAtLine(out.String(), featuresDir, "bad-cel", 22) {
+		t.Errorf("expected bad-cel finding at line 22\n%s", out.String())
 	}
 	// The expectations finding names the malformed file's dir.
 	if !strings.Contains(out.String(), expDir) {

@@ -101,6 +101,7 @@ func TestChainFindings(t *testing.T) {
 		is200    = `Then the response status is 200`
 		phrase   = `Then the revenue floor is 4 USD`
 		unbound  = `When I do something unknown`
+		saveID   = `And I save "id" from body.id`
 
 		redacted = `"the next request has header \"Authorization\" set to \"<redacted>\""`
 		sendQ    = `"I send GET \"/a\""`
@@ -224,6 +225,64 @@ func TestChainFindings(t *testing.T) {
 			},
 		},
 
+		// undefined-var
+		{
+			name: "names used after they are saved",
+			steps: []string{
+				given, send, saveID, `When I send GET "/a/{{id}}?b={{id}}"`,
+				`Given the next request has header "X-Key" set to "k {{id}}"`, "When I send POST \"/b\" with body:\n\"\"\"\n{\"id\":{{id}}}\n\"\"\"",
+			},
+		},
+		{
+			name: "names that no step saves",
+			steps: []string{
+				given, `When I send GET "/a/{{id}}?b={{q}}"`, `Given the next request has header "Authorization" set to "s3cret {{key}}"`,
+				"When I send POST \"/b\" with body:\n\"\"\"\n{\"n\":\n{{n}}}\n\"\"\"",
+			},
+			want: []string{
+				`5 undefined-var: step "I send GET \"/a/{{id}}?b={{q}}\"": uses {{id}} before any "I save" step defines it`,
+				`5 undefined-var: step "I send GET \"/a/{{id}}?b={{q}}\"": uses {{q}} before any "I save" step defines it`,
+				`6 undefined-var: step ` + redacted + `: uses {{key}} before any "I save" step defines it`,
+				`7 undefined-var: step "I send POST \"/b\" with body:": uses {{n}} before any "I save" step defines it`,
+			},
+		},
+		{
+			name: "a name saved too late", steps: []string{given, send, `When I send GET "/a/{{id}}"`, saveID, `When I send GET "/a/{{id}}"`},
+			want: []string{`6 undefined-var: step "I send GET \"/a/{{id}}\"": uses {{id}} before any "I save" step defines it`},
+		},
+		{
+			name: "names are case-sensitive", steps: []string{given, send, `And I save "orderId" from body.id`, `When I send GET "/a/{{orderid}}"`},
+			want: []string{`7 undefined-var: step "I send GET \"/a/{{orderid}}\"": uses {{orderid}} before any "I save" step defines it`},
+		},
+		{name: "an unbound step may be the save", steps: []string{given, send, `And I save "id" form body.id`, `When I send GET "/a/{{id}}"`}},
+		{name: "assertions and expressions are not scanned", steps: []string{given, send, `Then the result contains "{{nope}}"`, `And I save "a" from body["{{nope}}"]`, satisfies("answer == '{{'")}},
+		{name: "scenario without chain steps is not scanned", steps: []string{`Given the service target "web"`, "When I send the request with body:\n\"\"\"\n{{nope}} {{\n\"\"\"", noErrors}},
+
+		// bad-placeholder
+		{
+			name: "malformed placeholders",
+			steps: []string{
+				given, `When I send GET "/a/{{id"`, `Given the next request has header "Authorization" set to "{{s3cret"`,
+				"When I send POST \"/b\" with body:\n\"\"\"\n{\"a\":\"{{ id }}\",\"b\":{{1}}}\n\"\"\"",
+			},
+			want: []string{
+				`5 bad-placeholder: step "I send GET \"/a/{{id\"": "{{id" does not start a {{name}} placeholder`,
+				`6 bad-placeholder: step ` + redacted + `: "{{" does not start a {{name}} placeholder`,
+				`7 bad-placeholder: step "I send POST \"/b\" with body:": "{{ id }}" does not start a {{name}} placeholder`,
+				`7 bad-placeholder: step "I send POST \"/b\" with body:": "{{1}}" does not start a {{name}} placeholder`,
+			},
+		},
+
+		// bad-cel
+		{
+			name: "expressions that cannot save a value", steps: []string{given, send, `And I save "id" from body.id + "x"`, `And I save "n" from tokens`, `When I send GET "/a/{{id}}/{{n}}"`},
+			want: []string{
+				`6 bad-cel: step "I save \"id\" from body.id + \"x\"": capture must be a selection such as body.items[0].id`,
+				`7 bad-cel: step "I save \"n\" from tokens": references trace variable "tokens"`,
+			},
+		},
+		{name: "a save after the trace was read", steps: []string{given, send, noErrors, saveID}},
+
 		{
 			name: "every mistake is reported", tag: "@runs(2)", steps: []string{`Given the service target "bot"`, noErrors, legacy, send, status},
 			want: []string{
@@ -288,6 +347,8 @@ func TestSuiteCheckReportsChainMistakesOnce(t *testing.T) {
 		run      = "When I run scenario \"x\"\n"
 		noErrors = "Then no span has status \"ERROR\"\n"
 		is200    = "Then the response status is 200\n"
+		save     = "And I save \"id\" from body.id\n"
+		use      = "When I send GET \"/a/{{id}}\"\n"
 	)
 	tests := []struct {
 		name     string
@@ -313,6 +374,14 @@ func TestSuiteCheckReportsChainMistakesOnce(t *testing.T) {
 			want: []string{"5 bad-cel", "5 no-run"},
 		},
 		{name: "expression that does not compile between sends", scenario: "Scenario: s\n" + given + send + "Then the run satisfies \"errors ==\"\n" + send, want: []string{"6 bad-cel"}},
+		{name: "a save before any send", scenario: "Scenario: s\n" + given + save + send, want: []string{"5 no-run"}},
+		{name: "a save that does not compile", scenario: "Scenario: s\n" + given + send + "And I save \"id\" from body.\n" + use, want: []string{"6 bad-cel"}},
+		{
+			name:     "a name saved in another scenario",
+			scenario: "Scenario: a\n" + given + send + save + use + "Scenario: b\n" + given + use,
+			want:     []string{"10 undefined-var"},
+		},
+		{name: "a name saved in the Background", scenario: "Background:\n" + given + send + save + "Scenario: b\n" + use},
 		{name: "several runs", tag: "@runs(2)", scenario: "Scenario: s\n" + given + send, want: []string{"2 chain-runs"}},
 		{name: "malformed @runs", tag: "@runs(x)", scenario: "Scenario: s\n" + given + send, want: []string{"2 bad-runs-tag"}},
 		{name: "existing drive step on a base_url target", scenario: "Scenario: s\n" + given + run, want: []string{"5 legacy-step-on-base-url"}},
@@ -379,6 +448,9 @@ func TestChainMistakesStopTheRunFirst(t *testing.T) {
 		{class: "drive-after-trace", steps: given + post + noErrors + post},
 		{class: "trace-without-traced-call", steps: given + noErrors + post},
 		{class: "unused-request-setup", steps: given + post + "Given the next response has status 201\n"},
+		{class: "undefined-var", steps: given + post + "When I send GET \"/things/{{id}}\"\n"},
+		{class: "bad-placeholder", steps: given + post + "When I send GET \"/things/{{id\"\n"},
+		{class: "bad-cel", steps: given + post + "And I save \"n\" from size(bodyText)\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.class, func(t *testing.T) {
