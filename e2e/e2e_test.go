@@ -11,7 +11,7 @@ import (
 
 // TestHappyScenarioPasses drives good scenarios end-to-end through the full
 // pipeline and asserts mentat exits zero (every comparator passes).
-// Requires: make harness-up (Tempo + Collector running).
+// Requires: task harness-up (Tempo + Collector running).
 func TestHappyScenarioPasses(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

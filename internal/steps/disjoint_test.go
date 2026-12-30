@@ -387,7 +387,7 @@ const mutationBase = 8
 // from a generated sentence is now guaranteed to be produced, so a control pair whose
 // shared string is exactly that is a real test of the mutator.
 //
-// Deterministic matters independently: FR-015 must hold in `make ci`, where no fuzzing
+// Deterministic matters independently: FR-015 must hold in `task ci`, where no fuzzing
 // runs (R7). A differential check that only samples under `-fuzz` is green in CI while
 // never having sampled anything.
 func sampleStrings(t *testing.T, a, b string) []string {
@@ -518,7 +518,7 @@ func TestDeciderDisjointVerdictsSurviveSampling(t *testing.T) {
 }
 
 // FuzzDecider is US3's T040. Its SEED CORPUS runs under plain `go test`, which is what
-// `make ci` exercises; `-fuzz` extends it without the gate depending on that having
+// `task ci` exercises; `-fuzz` extends it without the gate depending on that having
 // happened (R7).
 //
 // It asserts the two properties that must hold for any input, valid or not: a positive

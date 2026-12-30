@@ -77,7 +77,7 @@ def _http_get(url: str, headers: dict[str, str]) -> Any:
     except urllib.error.URLError as e:
         sys.stderr.write(
             f"connection error to {url}: {e.reason}\n"
-            "Is the dev stack up? Try: make harness-up\n"
+            "Is the dev stack up? Try: task harness-up\n"
         )
         sys.exit(2)
 

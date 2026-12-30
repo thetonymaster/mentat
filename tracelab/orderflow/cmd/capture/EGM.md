@@ -1,7 +1,7 @@
 # orderflow capture
 
 ## Overview
-Small command that regenerates the committed orderflow trace fixtures. It only calls `WriteFixtures` from the [orderflow package](../../EGM.md). `make captures` runs it.
+Small command that regenerates the committed orderflow trace fixtures. It only calls `WriteFixtures` from the [orderflow package](../../EGM.md). `task captures` runs it.
 
 ## Interface
 - `main`: takes no flags or arguments. On failure it prints `capture: <error>` to stderr and exits 1.

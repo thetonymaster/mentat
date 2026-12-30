@@ -425,7 +425,7 @@ func expandPattern(re *syntax.Regexp, filler string, depth int) []string {
 // second is the load-bearing one:
 //
 //  1. A gate that can only ever be pointed at the real table cannot be shown to fire.
-//  2. `make test` runs `go test ./... -race` and the tests here call t.Parallel(), so
+//  2. `task test` runs `go test ./... -race` and the tests here call t.Parallel(), so
 //     injecting a colliding row by mutating package-level stepDefs would be a data
 //     race — a guard whose rehearsal corrupts the thing it guards.
 func decidedCollisions(t *testing.T, patterns []string) []string {

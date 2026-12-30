@@ -10,7 +10,7 @@ a feature green without forking Mentat or reaching into its private packages.
 A **separate Go module** — `examples/kafkaecho/go.mod` declares
 `github.com/thetonymaster/mentat/examples/kafkaecho` and pulls the framework in via
 a `replace github.com/thetonymaster/mentat => ../../`. Because it is its own
-module, the repo-root `go test ./...` never reaches it; `make example` is what
+module, the repo-root `go test ./...` never reaches it; `task example` is what
 covers it in CI (spec 007 SC-001).
 
 Every non-test file imports **only** `github.com/thetonymaster/mentat` (the
@@ -44,11 +44,11 @@ It also demonstrates two architecture invariants rather than just describing the
 
 ## The internal-import tripwire
 
-The example's value depends entirely on it *not* cheating. `Makefile:32` enforces
+The example's value depends entirely on it *not* cheating. The last command of the `example` task in `Taskfile.yml` enforces
 that:
 
-```make
-! grep -rn --include='*.go' "mentat/internal" examples/
+```bash
+! grep -rn --include="*.go" "mentat/internal" examples/
 ```
 
 A grep match is a successful exit, which the leading `!` negates into a **non-zero
@@ -56,9 +56,9 @@ exit** — so CI fails, and because of `-n` the output names the offending
 `file:line`. That is the mechanism that stops this example from quietly reaching
 into private packages and thereby proving nothing.
 
-## How `make example` gates it
+## How `task example` gates it
 
-The full target (`Makefile` lines 28–32) runs, in order:
+The full task (`example` in `Taskfile.yml`) runs, in order:
 
 1. `gofmt -l .` inside the module must be empty — otherwise it echoes the
    unformatted files and exits 1.
@@ -68,14 +68,14 @@ The full target (`Makefile` lines 28–32) runs, in order:
    exists (it currently does not, so this step is skipped).
 4. The internal-import grep described above, run across all of `examples/`.
 
-`make example` is part of `make ci` (`ci: lint test cover example`).
+`task example` is part of `task ci` (`ci: lint test cover example`).
 
 ## Running it yourself
 
 From the repo root:
 
 ```bash
-make example
+task example
 ```
 
 Or just the test, from inside the module:

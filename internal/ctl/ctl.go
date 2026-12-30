@@ -26,7 +26,7 @@ type RunOpts struct {
 // It is for interactive single runs only — never read by the `mentat` suite runner
 // (see CLAUDE.md known limitations).
 func LastPath() string {
-	return filepath.Join(os.Getenv("HOME"), ".mentat", "last")
+	return filepath.Join(os.Getenv("HOME"), ".mentat", "last") //nolint:forbidigo // baseline 2026-12-21: read in cmd/ and pass the value in
 }
 
 func SaveLast(runID string) error {

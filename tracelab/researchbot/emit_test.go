@@ -75,7 +75,7 @@ func TestEmitNilPlanReturnsError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	defer tp.Shutdown(ctx) //nolint:errcheck
+	defer tp.Shutdown(ctx) //nolint:errcheck // test teardown; a flush error cannot fail the test
 	err = Emit(ctx, tp.Tracer("test"), nil)
 	if err == nil {
 		t.Fatal("expected error for nil plan, got nil")
@@ -106,7 +106,7 @@ func TestEmitRejectsMalformedSteps(t *testing.T) {
 			if err != nil {
 				t.Fatalf("provider: %v", err)
 			}
-			defer tp.Shutdown(ctx) //nolint:errcheck
+			defer tp.Shutdown(ctx) //nolint:errcheck // test teardown; a flush error cannot fail the test
 			if err := Emit(ctx, tp.Tracer("test"), tt.plan); err == nil {
 				t.Fatalf("expected error for %s, got nil", tt.name)
 			}

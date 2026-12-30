@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs the agent and also saves its answer to $CLIMB_ANSWERS/<test.run.id>.txt.
+set -euo pipefail
+: "${CLIMB_ANSWERS:?set it to the directory that receives the answers (climb.sh does)}"
+if ! [[ "${OTEL_RESOURCE_ATTRIBUTES:-}" =~ (^|,)test\.run\.id=([^,/]+) ]]; then
+  echo "record: no test.run.id in OTEL_RESOURCE_ATTRIBUTES='${OTEL_RESOURCE_ATTRIBUTES:-}'" >&2; exit 2
+fi
+"$(dirname "$0")/triagebot" "$@" | tee "$CLIMB_ANSWERS/${BASH_REMATCH[2]}.txt"

@@ -1,0 +1,40 @@
+# Built by .github/workflows/release.yml on a v* tag. Dry-run: task release-snapshot
+version: 2
+
+project_name: mentat
+
+builds:
+  # Linux and macOS only: internal/driver/shell.go kills a SUT's process group with
+  # Setpgid + syscall.Kill, which do not exist on Windows.
+  - &build
+    id: mentat
+    main: ./cmd/mentat
+    binary: mentat
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    # No -X main.version: neither CLI declares it. Go stamps the tag into the build
+    # info itself; read it with `go version -m mentat`.
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - <<: *build
+    id: mentatctl
+    main: ./cmd/mentatctl
+    binary: mentatctl
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, CHANGELOG.md]
+
+checksum:
+  # Fixed name: release.yml attests every file listed in dist/checksums.txt.
+  name_template: checksums.txt
+
+# Notes come from CHANGELOG.md: release.yml passes --release-notes.
+release:
+  prerelease: auto
+  # GitHub picks "latest" by creation date and version. The default marks whichever
+  # release publishes last, so an older tag finishing late would take it.
+  make_latest: legacy

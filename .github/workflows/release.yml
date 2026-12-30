@@ -1,0 +1,68 @@
+name: release
+# Push a v* tag on a main commit to publish a GitHub release. How to cut one:
+# docs/releasing.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# No workflow-level concurrency block: ci.yml's group resolves to this workflow's name and ref
+# when called, so an equal group in the caller would deadlock against it.
+
+jobs:
+  # Cheap checks first: a bad tag fails in seconds, before the test suite runs.
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+      - name: changelog has notes for this tag
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME"
+
+  ci:
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    # One publish at a time per tag: two at once would each create their own draft.
+    # Never cancelled, since that could leave a half-uploaded release. Different tags do
+    # not wait for each other: GitHub keeps only one pending run per group by default, so
+    # a shared group could drop a release.
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the attestation
+      attestations: write  # store the attestation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # GoReleaser needs the tags and history
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false  # release binaries are built without any restored cache
+      # Outside the checkout: an untracked file would mark the build as dirty.
+      - name: release notes
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.6
+          args: release --clean --release-notes=${{ runner.temp }}/notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest@v4
+        with:
+          subject-checksums: ./dist/checksums.txt

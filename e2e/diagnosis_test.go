@@ -27,7 +27,7 @@ import (
 // connection error with NO checklist. So this drives against a reachable-but-EMPTY
 // fake Tempo (an httptest.Server answering /api/search with {"traces":[]}), which
 // hits the zero-span-timeout+checklist path deterministically with no docker and no
-// make harness-up. See internal/store/tempo.go Query (unmarshals {"traces":[...]},
+// task harness-up. See internal/store/tempo.go Query (unmarshals {"traces":[...]},
 // empty list => zero refs) and internal/correlate/correlate.go Resolve (zero spans
 // within poll.timeout => the descriptive error carrying storeQueryLines + checklist).
 func TestDiagnosisDeadCollectorWalk(t *testing.T) {

@@ -58,7 +58,7 @@ Output a `VERIFY:` line per test: `Ran <name> — Result: PASS/FAIL/DID NOT RUN`
   A fixed-value struct stub is acceptable ONLY when no call-count/argument
   verification is needed; otherwise gomock.
 - **Hermetic:** unit tests use the in-memory (`store.NewInMemStore`) or `file` `TraceStore` + gomock — no
-  network, no Docker. Live-Tempo tests carry `//go:build e2e` and assume `make harness-up`.
+  network, no Docker. Live-Tempo tests carry `//go:build e2e` and assume `task harness-up`.
 - **e2e authoring pattern (`e2e/`):** new scenarios exec the prebuilt `mentatBin`
   (built once in `e2e/main_test.go`'s `TestMain`), **never** `go run ./cmd/mentat`
   (that recompiles per invocation and serializes parallel scenarios on the cold
@@ -87,7 +87,7 @@ Output a `VERIFY:` line per test: `Ran <name> — Result: PASS/FAIL/DID NOT RUN`
 
 <refusal_boundary>
 You REFUSE and route to **go-coder**: new package skeletons, go.mod/dep bumps, mock
-regeneration, `deploy/` + Makefile, gofmt-only cleanups, behavior-preserving refactors
+regeneration, `deploy/` + Taskfile, gofmt-only cleanups, behavior-preserving refactors
 with no test change. Say so in one line and stop.
 </refusal_boundary>
 

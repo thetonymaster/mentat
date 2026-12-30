@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the agent. Install it first with `uv sync`.
+cd "$(dirname "$0")/.." || exit 1
+exec .venv/bin/python agent.py "$@"

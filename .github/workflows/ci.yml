@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:  # release.yml runs this whole suite before publishing
 
 permissions:
   contents: read
@@ -49,11 +50,14 @@ jobs:
       # replacing a separate `go test ./... -race` pass — the suite built+ran twice.
       - name: test + coverage gate (80%, race)
         run: COVERAGE_RACE=1 bash .claude/skills/coverage/coverage.sh ./...
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.55.0
       # The example extension is a SEPARATE module, so `go test ./...` and the
-      # coverage gate above never reach it. `make example` builds + runs it and
+      # coverage gate above never reach it. `task example` builds + runs it and
       # import-lints it (spec 007 SC-001: zero module-private imports).
       - name: example extension (build + run + import-lint, SC-001)
-        run: make example
+        run: task example
 
   mocks:
     runs-on: ubuntu-latest
@@ -72,6 +76,22 @@ jobs:
             exit 1
           fi
 
+  # Builds the release archives without publishing, so a broken release config fails
+  # here and not after a tag has been pushed.
+  release-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.6  # keep in step with release.yml and Taskfile.yml
+          args: release --snapshot --clean
+
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -89,11 +109,14 @@ jobs:
           key: ${{ runner.os }}-gobuild-e2e-${{ hashFiles('**/go.sum', '**/*.go') }}
           restore-keys: |
             ${{ runner.os }}-gobuild-e2e-
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.55.0
       - name: build lab SUTs
         # US9: mentat.yaml drives shell SUTs via prebuilt binaries (./bin/researchbot,
-        # ./bin/orderflow); make harness-up builds them locally via `labs`, but this job
+        # ./bin/orderflow); task harness-up builds them locally via `labs`, but this job
         # starts compose directly, so build them here or the shell scenarios fork/exec-fail.
-        run: make labs
+        run: task labs
       - name: start Tempo + Collector
         run: docker compose -f deploy/docker-compose.yml up -d
       - name: wait for Tempo

@@ -18,7 +18,7 @@ import (
 // `Then no span has status "ERROR"` (budgets, MaxErrors: 0). Pre-A1-fix the
 // error count matched the literal "ERROR" (never equal to Tempo's normalized
 // "Error"), yielding count 0 and a silent false green; this test pins that dead.
-// Requires: make harness-up.
+// Requires: task harness-up.
 func TestErrorStatusL3(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

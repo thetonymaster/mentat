@@ -11,7 +11,7 @@ import (
 
 // TestOrderflowHappyPasses drives the happy checkout scenario end-to-end over the
 // http/baggage path and asserts mentat exits zero (every comparator passes).
-// Requires: make harness-up (Tempo + Collector + orderflow containers running).
+// Requires: task harness-up (Tempo + Collector + orderflow containers running).
 func TestOrderflowHappyPasses(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

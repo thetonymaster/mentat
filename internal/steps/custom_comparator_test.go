@@ -322,7 +322,7 @@ const customComparatorFeature = `Feature: red proof
 //
 // This lives in internal/steps rather than e2e/ deliberately (research R6): the e2e
 // suite drives a prebuilt cmd/mentat binary, which structurally cannot contain a
-// Go-registered comparator, and sits behind //go:build e2e, which `make ci` never
+// Go-registered comparator, and sits behind //go:build e2e, which `task ci` never
 // compiles.
 //
 // Falsified by T027 — see the rehearsal transcript at the foot of this file.

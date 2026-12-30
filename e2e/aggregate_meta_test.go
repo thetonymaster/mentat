@@ -14,7 +14,7 @@ import (
 // message reaches the real mentat binary output. Each case drives a
 // known-bad @runs scenario and asserts Mentat exits non-zero with the
 // canonical "aggregate false: <macro> = <value>, want <op> <expected>" line.
-// Requires: make harness-up.
+// Requires: task harness-up.
 func TestAggregateScalarGoesRed(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

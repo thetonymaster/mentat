@@ -438,3 +438,17 @@ tree must also build.
 
 - **015 — CLI/`mentatctl` UX.** Renumbered from 013 to 014 on 2026-09-11, then from 014 to
   015 the same day by the entry above.
+
+- **Nested usage counted once (2026-12-18).** `tokenSum`, `deriveCost` and `TokensInOut`
+  added usage over every span, so one Normandy 2.6.0 call was reported three times. The
+  rule is now match or error (`internal/comparator/usage.go`, invariants in
+  `internal/comparator/EGM.md`).
+
+  Two looser rules were rejected. Accepting an agent total lower than its calls would keep
+  Normandy runs with a context summary or a failed billed call working (its run total
+  leaves both out), but would silently drop an agent's own extra usage. Counting only the
+  outermost `chat` spans never errors, so it hides every mismatch. The strict rule can be
+  loosened later without changing a passing result; the reverse is not true.
+
+  Known limit: extra usage that happens to equal the sum below it looks like a
+  restatement and is counted once.

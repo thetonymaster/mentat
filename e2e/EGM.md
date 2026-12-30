@@ -54,12 +54,12 @@ The package exports nothing.
 ## Verification
 
 - Without the harness: `go test ./e2e/` (parser test only).
-- Full suite, from the repository root: `make harness-up`, wait for
+- Full suite, from the repository root: `task harness-up`, wait for
   `http://localhost:3200/ready`, then
   `go test -count=1 -tags e2e ./e2e/ -v -parallel 16`.
   See [deploy](../deploy/EGM.md) for the services.
 - Keep `-count=1`. `TestMain` builds the binary in a subprocess, so Go does not see
   changes to Mentat's sources and can return a cached pass.
 - `diagnosis_test.go` starts its own fake Tempo and does not need the harness.
-- `make ci` does not compile the tagged files. The CI `e2e` job runs them, and the
+- `task ci` does not compile the tagged files. The CI `e2e` job runs them, and the
   nightly job does so with `MENTAT_L3_RUNS=20`.

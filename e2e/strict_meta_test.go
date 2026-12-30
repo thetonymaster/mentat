@@ -34,7 +34,7 @@ const strictIngestionQualifier = "trace-completeness: bounded by ingestion windo
 //
 // Each subtest execs the prebuilt mentatBin (never `go run`), and every subtest calls
 // t.Parallel() so the per-scenario Tempo-ingestion waits overlap. Requires:
-// make harness-up (Tempo + Collector).
+// task harness-up (Tempo + Collector).
 func TestStrictSentinelResolution(t *testing.T) {
 	t.Parallel()
 

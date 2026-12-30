@@ -29,6 +29,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   services and the reference broker witness) with eight scenarios and `verify.sh`,
   which proves each of nine injected defects fails its scenario for the named reason.
 
+- **`tracelab/triagebot`, a real LLM agent as a lab system**: an SRE triage agent built
+  with Normandy (Elixir) and Claude. Five scenarios check its diagnosis, the tools it used
+  or avoided, tokens and cost. `verify.sh` proves with scripted models, without an API
+  key, that each kind of misbehaviour fails its scenario for the named reason.
+  `climb.sh` repeats ten harder incidents and reports pass rate and cost per version of the
+  agent, to tell whether a prompt or model change is an improvement. It is why triagebot
+  runs Haiku 5.5: 99 of 100 runs passed against 100 of 100 on Opus 5.5, at about 1/34 of
+  the cost. The comparison is in `tracelab/triagebot/EGM.md`. Twelve harder incidents in the
+  `hard-*` splits left room to improve: two rules added to the prompt took Haiku from 28 of
+  40 to 120 of 120 on `hard-test`, which played no part in choosing them.
+
+- **`tracelab/triagebot-langchain`, the same agent built with LangChain**, to compare
+  frameworks on one task with the same scenarios. Both passed equally often and took about
+  the same time; LangChain cost 44% more per run because it does not cache the prompt by
+  default. `TRIAGE_AGENT=langchain` selects it in `climb.sh` and `verify.sh`, and
+  `trace_stats.py` saves the time, tokens and billed cost of every run from its trace. Report:
+  `docs/experiments/2026-12-18-triagebot-prompt-and-framework.md`.
+
 - **Built-in step-pattern disjointness is now DECIDED, not sampled.** A lazy product
   automaton over `regexp/syntax` decides emptiness-of-intersection for a pattern pair
   using only the standard library, and a CI gate applies it to every pair of the 40
@@ -101,6 +119,28 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   longer changes the headers of later runs.
 
 ### Changed
+
+- **Tokens and cost repeated on nested spans are counted once.** Mentat added
+  `gen_ai.usage.*` over every span, so instrumentation that puts one call's usage on the
+  agent run, the call and the provider request was counted three times. Measured with
+  Normandy 2.6.0's OpenTelemetry bridge: a call of 994 input and 48 output tokens came out
+  as 2982 and 144.
+
+  When a span and the spans below it both carry a count, the span's value must now equal
+  the sum below it, with or without nested `invoke_agent` spans, and only the spans below
+  are counted. Emitted `gen_ai.usage.cost_usd` follows the same rule, and an outer emitted
+  cost replaces the derived cost of the calls it covers instead of adding to it. Budget
+  steps, `tokens` and `cost` in CEL, the report and `mentatctl` all share it.
+
+  **This changes existing assertions.** Totals drop for traces that repeat usage, so a
+  budget tuned to the inflated number is now loose. A trace whose nested usage does not
+  match, which used to produce a sum, is now an error naming the span and both totals.
+  That includes Normandy runs with a context summary or a failed call that was billed,
+  because the run total leaves those out. `invoke_agent` spans nested in each other follow
+  the same rule: equal usage counts once, different usage with no calls to explain it is an
+  error. Totals are unchanged when no span with usage sits under another, as with a single
+  `invoke_agent` total, sibling calls and several roots. A token sum that overflows `int` is
+  now an error too.
 
 - **The step-argument check now defers on ANY multiply-matched step, by match count.**
   It previously deferred only when a built-in *and* a contributed phrase both matched;

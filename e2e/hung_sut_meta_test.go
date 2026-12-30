@@ -14,7 +14,7 @@ import (
 // exits must be bounded by its per-target run_timeout (2s for hung-agent in
 // mentat.yaml), fail the scenario with a phase-attributed run-timeout error well
 // within budget + kill grace, and leave no surviving process from its tree.
-// Requires: make harness-up.
+// Requires: task harness-up.
 func TestHungSUTL3(t *testing.T) {
 	t.Parallel()
 

@@ -14,7 +14,7 @@ package steps
 //
 // It is written as a pair of literal pattern strings, not as stepDefs rows, so a test
 // can pass it to a gate as a local slice. Mutating the package-level stepDefs table
-// instead would be a data race: `make test` runs `go test ./... -race` and the
+// instead would be a data race: `task test` runs `go test ./... -race` and the
 // disjointness tests call t.Parallel().
 var overlappingPair = [2]string{
 	`^the result contains "([^"]*)"$`,
