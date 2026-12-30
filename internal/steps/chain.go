@@ -22,21 +22,44 @@ var errMixedDrive = errors.New("an existing drive step cannot share a scenario w
 
 // reHeaderValue matches a header setup step up to its value. It does not need a well-formed
 // value, so it also covers a step that failed to bind because of one.
-var reHeaderValue = regexp.MustCompile(`(?s)^(the next request has header ".+?" set to ).*$`)
+var reHeaderValue = regexp.MustCompile(`(?s)^(the next request has header "[^"]+" set to ").*$`)
+
+// A step whose text mentions both may be a mistyped header setup step.
+var (
+	reRequestWord = regexp.MustCompile(`(?i)request`)
+	reHeaderWord  = regexp.MustCompile(`(?i)header`)
+)
 
 // redactHeaderValue returns a step's text for use in a message. A header value may be a
-// secret, and messages end up in reports.
+// secret, and messages end up in reports. In a mistyped header step it can be anywhere, so
+// the text is cut after the word "header", or at a quote ahead of it. That also cuts some
+// steps that hold no secret, which is the safe mistake.
 func redactHeaderValue(text string) string {
-	return reHeaderValue.ReplaceAllString(text, `$1"<redacted>"`)
+	if reHeaderValue.MatchString(text) {
+		return reHeaderValue.ReplaceAllString(text, `$1<redacted>"`)
+	}
+	word := reHeaderWord.FindStringIndex(text)
+	if word == nil || !reRequestWord.MatchString(text) {
+		return text
+	}
+	kept, _, _ := strings.Cut(text[:word[1]], `"`)
+	return strings.TrimSpace(kept) + " <redacted>"
 }
 
-// redactHeaderValues does the same for an error of the step runner, which quotes the text
-// of a step that it cannot bind.
+// redactHeaderValues does the same for an error of the step runner, which contains the text
+// of a step that it cannot bind, as written. The longest texts go first: one step's text can
+// be the start of another's, and replacing it would leave the rest of the other.
 func redactHeaderValues(msg string, steps []*messages.PickleStep) string {
-	for _, st := range steps {
-		msg = strings.ReplaceAll(msg, st.Text, redactHeaderValue(st.Text))
+	byLength := slices.SortedFunc(slices.Values(steps), func(a, b *messages.PickleStep) int {
+		return len(b.Text) - len(a.Text)
+	})
+	var pairs []string
+	for _, st := range byLength {
+		if safe := redactHeaderValue(st.Text); safe != st.Text {
+			pairs = append(pairs, st.Text, safe)
+		}
 	}
-	return msg
+	return strings.NewReplacer(pairs...).Replace(msg)
 }
 
 func (w *world) sendRequest(method, path string) error { return w.send(method, path, "") }

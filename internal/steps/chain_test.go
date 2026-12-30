@@ -804,12 +804,7 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 		send  = "When I send GET \"/things/7\"\n"
 	)
 	const redacted = `the next request has header \"Authorization\" set to \"<redacted>\"`
-	tests := []struct {
-		name      string
-		steps     string
-		wantClass string
-		want      string
-	}{
+	tests := []struct{ name, steps, wantClass, want string }{
 		{
 			name:      "surplus argument",
 			steps:     given + "Given the next request has header \"Authorization\" set to \"s3cret\"\n\"\"\"\nx\n\"\"\"\n" + send,
@@ -845,13 +840,38 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 			steps:     given + "Given the next request has header \"Authorization\" set to \"{{s3cret}\"\n" + send,
 			wantClass: "bad-placeholder", want: `bad-placeholder: step "` + redacted + `": "{{" does not start`,
 		},
+		{
+			name:      "mistyped step that two contributed phrases match",
+			steps:     given + "Given the request header \"X-K\" is \"s3cret\"\n" + send,
+			wantClass: "ambiguous-step", want: `step "the request header <redacted>" matches 2 step definitions`,
+		},
+	}
+	for _, mistyped := range []string{
+		`the next request has header "X-K" set to: "s3cret"`,
+		`the next request has header "X-K" with value "s3cret"`,
+		`the next request has the header "X-K" set to "s3cret"`,
+		`the next request has header X-K set to "s3cret"`,
+		`the next request has header "" set to "s3cret"`,
+		`the next request has header "X-K" set  to "s3cret"`,
+		`the next request has header "X-K" is "s3cret" set to "b"`,
+		"The  Next\tREQUEST has HEADER \"X-K\" set to \"s3cret\"",
+		`the header "X-K" of the next request is "s3cret"`,
+		`the next request has "X-K: s3cret" as a header`,
+	} {
+		tests = append(tests, struct{ name, steps, wantClass, want string }{
+			name: mistyped, steps: given + "Given " + mistyped + "\n" + send,
+			wantClass: "unbound-step", want: `no step matches "`,
+		})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := newChainHarness(t, nil, withComparator("overlap", &validationComparator{
-				name:    "overlap",
-				phrases: []core.ContributedPhrase{wellFormed(`^the next request has header "Authorization" set to "ambiguous (.+)"$`)},
+				name: "overlap",
+				phrases: []core.ContributedPhrase{
+					wellFormed(`^the next request has header "Authorization" set to "ambiguous (.+)"$`),
+					wellFormed(`^the request header "X-K" is (.+)$`), wellFormed(`^the request header "([^"]+)" is "([^"]+)"$`),
+				},
 			}))
 			feature := "Feature: f\nScenario: s\n" + tt.steps
 			pats, args, _, err := EngineStepChecks(h.eng)
@@ -860,12 +880,53 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 			}
 			check := SuiteCheck{Engine: h.eng, Patterns: pats, Arguments: args, Targets: map[string]bool{"api": true}, TargetModes: h.eng.TargetModes(), CheckTargets: true}
 			findings := check.Feature(writeFeature(t, t.TempDir(), "f.feature", feature))
-			if len(findings) != 1 || findings[0].Class != tt.wantClass || !strings.HasPrefix(findings[0].Message, tt.want) {
-				t.Errorf("findings = %+v, want one %s that starts with %q", findings, tt.wantClass, tt.want)
+			if len(findings) != 1 || findings[0].Class != tt.wantClass || !strings.HasPrefix(findings[0].Message, tt.want) ||
+				strings.Contains(findings[0].Message, "s3cret") {
+				t.Errorf("findings = %+v, want one %s that starts with %q, without the header value", findings, tt.wantClass, tt.want)
 			}
 			if sr := runOneScenario(t, h.eng, feature); sr.Pass || strings.Contains(strings.Join(sr.Reasons, "; "), "s3cret") {
 				t.Errorf("Pass = %v, reasons = %q; want a failure without the header value", sr.Pass, sr.Reasons)
 			}
 		})
+	}
+}
+
+// TestRedactHeaderValue fixes how a message shows a step. A header step written as defined
+// keeps its name; anything else that looks like one shows no name and no value.
+func TestRedactHeaderValue(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, text, want string }{
+		{name: "header step", text: `the next request has header "X-K" set to "s3cret"`, want: `the next request has header "X-K" set to "<redacted>"`},
+		{name: "value with a quote", text: `the next request has header "X-K" set to "a"s3cret"`, want: `the next request has header "X-K" set to "<redacted>"`},
+		{name: "mistyped", text: `the next request has header "X-K" set to: "s3cret"`, want: `the next request has header <redacted>`},
+		{name: "any case and spacing", text: "The  NEXT Request has\tHeader X-K = s3cret", want: "The  NEXT Request has\tHeader <redacted>"},
+		{name: "plural", text: `the next request has headers "X-K: s3cret"`, want: `the next request has header <redacted>`},
+		{name: "the word header in the value", text: `the next request has header "X-K" set: "s3cret header"`, want: `the next request has header <redacted>`},
+		{name: "value ahead of the word header", text: `the next request has "s3cret" as header "X-K"`, want: `the next request has <redacted>`},
+		{name: "no request", text: `the result contains "header"`, want: `the result contains "header"`},
+		{name: "no header", text: `I send the request with body:`, want: `I send the request with body:`},
+		{name: "empty", text: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := redactHeaderValue(tt.text); got != tt.want {
+				t.Errorf("redactHeaderValue(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestShorterStepDoesNotUncoverAHeaderValue runs a scenario in which the text of one step
+// is the start of another's. Hiding the shorter one first would leave the rest of the
+// longer one, value included, in the report.
+func TestShorterStepDoesNotUncoverAHeaderValue(t *testing.T) {
+	t.Parallel()
+	h := newChainHarness(t, nil)
+	sr := runOneScenario(t, h.eng, "Feature: f\nScenario: s\nGiven the service target \"api\"\n"+
+		"And the next request has header \"X-K\" set: \"s3cret\"\nAnd the next request has header \"X-K\"\n")
+	want := "step is undefined: the next request has header <redacted>"
+	if got := strings.Join(sr.Reasons, "; "); sr.Pass || !strings.HasSuffix(got, want) || strings.Contains(got, "s3cret") {
+		t.Errorf("Pass = %v, reasons = %q; want a failure that ends in %q", sr.Pass, got, want)
 	}
 }
