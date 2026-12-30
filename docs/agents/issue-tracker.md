@@ -52,4 +52,6 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
   4. If it holds another token, the ticket is taken. Delete your own claim comment, do not start work, and pick the next ticket on the frontier.
 
   To give up a ticket you hold, unassign it, then delete your claim comment.
+
+  **Abandoned claims.** A session that dies leaves its claim behind, and the ticket stays blocked. Age alone does not prove a claim is abandoned, so an agent never removes another session's claim on its own. It reports the ticket, the claim's comment id and when it was posted, and asks the user. Once the user confirms that the session has stopped, unassign the ticket if it is assigned, delete that claim with `gh api --method DELETE repos/<owner>/<repo>/issues/comments/<comment-id>`, and claim again from step 1.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
