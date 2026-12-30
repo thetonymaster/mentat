@@ -8,6 +8,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Added
 
+- **HTTP chains (017): `http.base_url` and chain steps.** An HTTP target can set
+  `http.base_url` instead of `http.url` and `http.method`; each chain step then names its
+  own method and path. The two forms are mutually exclusive. In code the new field is
+  `HTTP.BaseURL`.
+  - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
+    error at load.
+  - An HTTP target with neither key now fails with `http.url (one endpoint) or
+    http.base_url (chain steps) is required when adapter is http`, replacing `http.url is
+    required when adapter is http`.
+  - Migration: an *unkeyed* `mentat.HTTP` literal no longer compiles, because the struct
+    has a fourth field. Convert it to keyed fields. Keyed literals are unaffected.
+
 - **Completeness mode `ledger` for event-driven systems (016).** A request-scoped
   target that hands work to a broker answers before the work happens, so a settle
   window can close before a consumer acts and an absence assertion passes over a
