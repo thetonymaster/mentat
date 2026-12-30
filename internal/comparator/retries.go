@@ -27,6 +27,9 @@ func (retries) Compare(_ context.Context, ev core.Evidence, e core.Expectation) 
 	if ev.Trace == nil {
 		return core.Verdict{}, fmt.Errorf("retries: Evidence.Trace is nil")
 	}
+	if err := requireGenAIOps(ev.Trace); err != nil {
+		return core.Verdict{}, err
+	}
 
 	// Reuse the package-local execute_tool scan so a span missing gen_ai.tool.name
 	// is a hard error, never a silent undercount.
