@@ -3,9 +3,14 @@ package steps
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/cucumber/godog"
+	messages "github.com/cucumber/messages/go/v21"
 
 	"github.com/thetonymaster/mentat/internal/core"
 	"github.com/thetonymaster/mentat/internal/engine"
@@ -18,6 +23,25 @@ var errMixedDrive = errors.New("an existing drive step cannot share a scenario w
 // rePlaceholder matches a {{name}} placeholder, or whatever follows an unclosed "{{".
 var rePlaceholder = regexp.MustCompile(`\{\{[^{}]*(?:\}\})?`)
 
+// reHeaderValue matches a header setup step up to its value. It does not need a well-formed
+// value, so it also covers a step that failed to bind because of one.
+var reHeaderValue = regexp.MustCompile(`(?s)^(the next request has header ".+?" set to ).*$`)
+
+// redactHeaderValue returns a step's text for use in a message. A header value may be a
+// secret, and messages end up in reports.
+func redactHeaderValue(text string) string {
+	return reHeaderValue.ReplaceAllString(text, `$1"<redacted>"`)
+}
+
+// redactHeaderValues does the same for an error of the step runner, which quotes the text
+// of a step that it cannot bind.
+func redactHeaderValues(msg string, steps []*messages.PickleStep) string {
+	for _, st := range steps {
+		msg = strings.ReplaceAll(msg, st.Text, redactHeaderValue(st.Text))
+	}
+	return msg
+}
+
 func (w *world) sendRequest(method, path string) error { return w.send(method, path, "") }
 
 func (w *world) sendRequestDoc(method, path string, doc *godog.DocString) error {
@@ -25,6 +49,27 @@ func (w *world) sendRequestDoc(method, path string, doc *godog.DocString) error 
 		return errors.New("send step: expected a docstring body, got none")
 	}
 	return w.send(method, path, doc.Content)
+}
+
+// queueHeader sets a header of the next request. It keeps the canonical name, so a second
+// step for the same header replaces the first, whatever the letter case. The value is
+// checked when it is sent; no error may contain it.
+func (w *world) queueHeader(name, value string) error {
+	if w.pendingHeaders == nil {
+		w.pendingHeaders = map[string]string{}
+	}
+	w.pendingHeaders[http.CanonicalHeaderKey(name)] = value
+	return nil
+}
+
+// queueStatus declares the status the next response must have.
+func (w *world) queueStatus(code int) error {
+	// The pattern accepts three digits of any value, and 000 would read as no declaration.
+	if code < 100 {
+		return fmt.Errorf("the next response has status %03d: expected a status from 100 to 999", code)
+	}
+	w.pendingStatus = code
+	return nil
 }
 
 // send makes one call of the scenario's chain and makes its response the latest evidence.
@@ -35,24 +80,31 @@ func (w *world) send(method, path, body string) error {
 }
 
 // call sends one request on the scenario's session, beginning it on first use, and applies
-// the status rule. A response that breaks the rule is returned along with the error.
+// the status rule. A response that breaks the rule is returned along with the error. It
+// uses up what the setup steps queued, even when it fails.
 func (w *world) call(method, path, body string) (core.Output, error) {
+	headers, declared := w.pendingHeaders, w.pendingStatus
+	w.pendingHeaders, w.pendingStatus = nil, 0
 	if err := w.beginChain(); err != nil {
 		return core.Output{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
-	if err := errors.Join(rejectPlaceholder("path", path), rejectPlaceholder("body", body)); err != nil {
+	if err := errors.Join(rejectPlaceholder("path", path), rejectPlaceholder("body", body), checkHeaders(headers)); err != nil {
 		return core.Output{}, err
 	}
 	url, err := w.sess.URL(path)
 	if err != nil {
 		return core.Output{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
-	out, err := w.sess.Call(w.ctx, engine.Request{Method: method, Path: path, Body: body})
+	out, err := w.sess.Call(w.ctx, engine.Request{Method: method, Path: path, Headers: headers, Body: body})
 	if err != nil {
 		return core.Output{}, fmt.Errorf("%s %s: %w", method, url, err)
 	}
-	if out.Status < 200 || out.Status > 299 {
-		return out, fmt.Errorf("%s %s returned %d, expected 2xx", method, url, out.Status)
+	switch {
+	case declared != 0 && out.Status != declared:
+		return out, fmt.Errorf("%s %s returned %d, expected %d", method, url, out.Status, declared)
+	case declared == 0 && (out.Status < 200 || out.Status > 299):
+		return out, fmt.Errorf(`%s %s returned %d, expected 2xx; declare it with "the next response has status %d"`,
+			method, url, out.Status, out.Status)
 	}
 	return out, nil
 }
@@ -64,6 +116,21 @@ func rejectPlaceholder(part, text string) error {
 		return fmt.Errorf("%s part: %q: {{name}} placeholders are not supported yet", part, m)
 	}
 	return nil
+}
+
+// checkHeaders refuses header values that cannot be sent as written. Its errors name the
+// header and never its value, not even the placeholder: an unclosed one has no end.
+func checkHeaders(headers map[string]string) error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		if strings.Contains(headers[name], "{{") {
+			errs = append(errs, fmt.Errorf("header %q: {{name}} placeholders are not supported yet", name))
+		}
+		if strings.ContainsAny(headers[name], "\r\n") {
+			errs = append(errs, fmt.Errorf("header %q: value contains a line break", name))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // beginChain starts the scenario's session unless an earlier call did. It refuses a

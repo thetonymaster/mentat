@@ -363,6 +363,7 @@ func argumentProblem(st *messages.PickleStep, want, subject, note string) string
 	if got == want {
 		return ""
 	}
+	text := redactHeaderValue(st.Text)
 	// A docstring's payload is its body, and saying so is what tells an author the fix
 	// is """ ... """ rather than some other argument syntax.
 	wantLabel := want
@@ -372,10 +373,10 @@ func argumentProblem(st *messages.PickleStep, want, subject, note string) string
 	switch {
 	case got == "":
 		return fmt.Sprintf("step %q matches %s, which expects a %s, but the step carries none",
-			st.Text, subject, wantLabel)
+			text, subject, wantLabel)
 	case want == "":
 		return fmt.Sprintf("step %q carries a %s, but %s cannot receive one%s — it would be silently discarded and the step would report a verdict that never read it",
-			st.Text, got, subject, note)
+			text, got, subject, note)
 	default:
 		// NOT "would report a verdict that never read it". That tail is true of the
 		// want=="" branch above and FALSE here, and the difference was measured with
@@ -399,7 +400,7 @@ func argumentProblem(st *messages.PickleStep, want, subject, note string) string
 		// this shared builder INTRODUCED: 012's phrase-only message said only "expects a
 		// docstring body".
 		return fmt.Sprintf("step %q carries a %s, but %s expects a %s — the %s is discarded, and the step then fails instead of asserting what you wrote",
-			st.Text, got, subject, wantLabel, got)
+			text, got, subject, wantLabel, got)
 	}
 }
 

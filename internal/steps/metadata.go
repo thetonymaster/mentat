@@ -429,7 +429,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Chain",
 		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`,
-		summary: "Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status. All sends of a scenario are one run with one trace, and response checks judge the latest response.",
+		summary: "Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status unless declared. All sends of a scenario are one run with one trace, and response checks judge the latest response.",
 		example: `When I send GET "/things/7"`,
 		handler: func(w *world) any { return w.sendRequest },
 		effect:  effectDrive,
@@ -437,10 +437,26 @@ var stepDefs = []stepDef{
 	{
 		group:   "Chain",
 		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`,
-		summary: "Sends one request with the docstring as its body, and fails on a non-2xx status. It joins the same run as the scenario's other sends.",
+		summary: "Sends one request with the docstring as its body, and fails on a non-2xx status unless declared. It joins the same run as the scenario's other sends.",
 		example: "When I send POST \"/things\" with body:\n  \"\"\"\n  {\"name\": \"a\"}\n  \"\"\"",
 		handler: func(w *world) any { return w.sendRequestDoc },
 		effect:  effectDrive,
+	},
+	{
+		group:   "Chain",
+		pattern: `^the next request has header "([^"]+)" set to "([^"]*)"$`,
+		summary: "Sets a header of the next request only, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.",
+		example: `And the next request has header "Idempotency-Key" set to "k-1"`,
+		handler: func(w *world) any { return w.queueHeader },
+		effect:  effectSetup,
+	},
+	{
+		group:   "Chain",
+		pattern: `^the next response has status (\d{3})$`,
+		summary: "Declares the exact status the next response must have, in place of the 2xx rule. It covers one request.",
+		example: `And the next response has status 201`,
+		handler: func(w *world) any { return w.queueStatus },
+		effect:  effectSetup,
 	},
 
 	// --- extend ---

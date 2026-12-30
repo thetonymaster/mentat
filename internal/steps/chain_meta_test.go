@@ -107,6 +107,8 @@ func newChainHarness(t *testing.T, edit func(*config.Config)) *chainHarness {
 			_, _ = io.Copy(w, r.Body)
 		case "GET /things/7":
 			_, _ = io.WriteString(w, `{"status":"shipped"}`)
+		case "GET /headers":
+			_ = r.Header.Write(w)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -162,6 +164,28 @@ func TestChainMeta(t *testing.T) {
 			steps:        []string{post, `When I send GET "/missing"`, get},
 			wantReason:   "call #2: GET URL/missing returned 404, expected 2xx",
 			wantRequests: 2,
+		},
+		{
+			name:         "(e) reserved header",
+			steps:        []string{`Given the next request has header "baggage" set to "x"`, post},
+			wantReason:   `call #1: POST URL/things: engine: request header "Baggage" is reserved for correlation`,
+			wantRequests: 0,
+		},
+		{
+			name:         "header of the next request",
+			steps:        []string{`Given the next request has header "x-key" set to "k-1"`, `When I send GET "/headers"`, `Then the result contains "X-Key: k-1"`},
+			wantRequests: 1,
+		},
+		{
+			name:         "declared status",
+			steps:        []string{post, `Given the next response has status 404`, `When I send GET "/missing"`, `Then the response status is 404`},
+			wantRequests: 2,
+		},
+		{
+			name:         "declared status that the response does not have",
+			steps:        []string{`Given the next response has status 201`, get, post},
+			wantReason:   "call #1: GET URL/things/7 returned 200, expected 201",
+			wantRequests: 1,
 		},
 		{
 			name: "the response checks judge the latest response",

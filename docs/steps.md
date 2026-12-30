@@ -379,7 +379,7 @@ Then the run matches shape "research-flow"
 
 #### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`
 
-Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status. All sends of a scenario are one run with one trace, and response checks judge the latest response.
+Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status unless declared. All sends of a scenario are one run with one trace, and response checks judge the latest response.
 
 ```gherkin
 When I send GET "/things/7"
@@ -387,13 +387,29 @@ When I send GET "/things/7"
 
 #### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`
 
-Sends one request with the docstring as its body, and fails on a non-2xx status. It joins the same run as the scenario's other sends.
+Sends one request with the docstring as its body, and fails on a non-2xx status unless declared. It joins the same run as the scenario's other sends.
 
 ```gherkin
 When I send POST "/things" with body:
   """
   {"name": "a"}
   """
+```
+
+#### `^the next request has header "([^"]+)" set to "([^"]*)"$`
+
+Sets a header of the next request only, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.
+
+```gherkin
+And the next request has header "Idempotency-Key" set to "k-1"
+```
+
+#### `^the next response has status (\d{3})$`
+
+Declares the exact status the next response must have, in place of the 2xx rule. It covers one request.
+
+```gherkin
+And the next response has status 201
 ```
 
 ### Extend

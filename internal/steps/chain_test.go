@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,13 +148,17 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 }
 
 // chainWorld returns a world on target "api", whose system under test answers "/missing"
-// with 404 and anything else with 200, and a correlator that must be asked for exactly
-// resolves traces.
+// with 404, "/headers" with the headers it got and anything else with 200, and a correlator that must be
+// asked for exactly resolves traces. The target sends the header "X-A: target".
 func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (*world, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/missing" {
+		switch r.URL.Path {
+		case "/missing":
 			w.WriteHeader(http.StatusNotFound)
+		case "/headers":
+			_ = r.Header.Write(w)
+			return
 		}
 		_, _ = io.WriteString(w, `{"path":"`+r.URL.Path+`"}`)
 	}))
@@ -170,7 +175,9 @@ func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (
 		OTLPEndpoint: "x",
 		Expectations: writeExpectation(t, "name: research-flow\nclauses:\n  - exists: \"gen_ai.operation.name=invoke_agent\"\n"),
 		Judge:        config.JudgeConfig{Backend: "fake-match"},
-		Targets:      map[string]config.Target{"api": {Adapter: "http", HTTP: config.HTTP{BaseURL: srv.URL}, MaxConcurrency: 1}},
+		Targets: map[string]config.Target{"api": {
+			Adapter: "http", HTTP: config.HTTP{BaseURL: srv.URL, Headers: map[string]string{"X-A": "target"}}, MaxConcurrency: 1,
+		}},
 	}), mocks.NewMockTraceStore(ctrl), cor, append(fakeJudgeOpts(), withComparator("revenue-shape", &revenueShape{}))...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
@@ -232,7 +239,7 @@ func TestChainEvidence(t *testing.T) {
 		{
 			name:      "status rule",
 			act:       func(w *world, _ *httptest.Server) error { return w.sendRequest("GET", "/missing") },
-			wantErr:   "call #2: GET URL/missing returned 404, expected 2xx",
+			wantErr:   `call #2: GET URL/missing returned 404, expected 2xx; declare it with "the next response has status 404"`,
 			wantCalls: 2, wantStatus: 404, wantBody: `{"path":"/missing"}`, wantKind: core.FailureKindDriver,
 		},
 		{
@@ -317,5 +324,225 @@ func TestSendRequestDocNeedsADocstring(t *testing.T) {
 	w, _ := chainWorld(t, 0, nil, nil)
 	if err := w.sendRequestDoc("POST", "/a", nil); err == nil || w.calls != 0 {
 		t.Errorf("error = %v after %d calls, want an error and no call", err, w.calls)
+	}
+}
+
+// TestDeclaredStatus covers the status rule. "last" is the outcome of the last send; every
+// earlier send must succeed.
+func TestDeclaredStatus(t *testing.T) {
+	t.Parallel()
+	type send struct {
+		declare int // 0 declares nothing
+		path    string
+	}
+	tests := []struct {
+		name    string
+		sends   []send
+		wantErr string // "URL" stands for the server's address
+	}{
+		{name: "undeclared 200", sends: []send{{0, "/a"}}},
+		{
+			name: "undeclared 404", sends: []send{{0, "/missing"}},
+			wantErr: `call #1: GET URL/missing returned 404, expected 2xx; declare it with "the next response has status 404"`,
+		},
+		{name: "declared 404", sends: []send{{404, "/missing"}}},
+		{name: "declared 200", sends: []send{{200, "/a"}}},
+		{name: "declared 201 receives 200", sends: []send{{201, "/a"}}, wantErr: `call #1: GET URL/a returned 200, expected 201`},
+		{name: "declared 404 receives 200", sends: []send{{404, "/a"}}, wantErr: `call #1: GET URL/a returned 200, expected 404`},
+		{name: "a declaration covers one send", sends: []send{{404, "/missing"}, {0, "/a"}}},
+		{
+			name: "a send after a declared 404 is undeclared", sends: []send{{404, "/missing"}, {0, "/missing"}},
+			wantErr: `call #2: GET URL/missing returned 404, expected 2xx; declare it with "the next response has status 404"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w, srv := chainWorld(t, 0, nil, nil)
+			for i, s := range tt.sends {
+				if s.declare != 0 {
+					if err := w.queueStatus(s.declare); err != nil {
+						t.Fatalf("queueStatus(%d): %v", s.declare, err)
+					}
+				}
+				msg := ""
+				if err := w.sendRequest("GET", s.path); err != nil {
+					msg = err.Error()
+				}
+				want := ""
+				if i == len(tt.sends)-1 {
+					want = strings.ReplaceAll(tt.wantErr, "URL", srv.URL)
+				}
+				if msg != want {
+					t.Errorf("send %d error = %q, want %q", i+1, msg, want)
+				}
+			}
+		})
+	}
+}
+
+// TestDeclaredStatusMustBeAStatus: 000 would otherwise read as "nothing declared".
+func TestDeclaredStatusMustBeAStatus(t *testing.T) {
+	t.Parallel()
+	w := &world{}
+	const want = `the next response has status 000: expected a status from 100 to 999`
+	if err := w.queueStatus(0); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
+// TestQueuedHeadersShapeTheNextSendOnly also covers two header steps for one name, in
+// different letter case: the later one wins.
+func TestQueuedHeadersShapeTheNextSendOnly(t *testing.T) {
+	t.Parallel()
+	w, _ := chainWorld(t, 0, nil, nil)
+	queue := func(name, value string) {
+		t.Helper()
+		if err := w.queueHeader(name, value); err != nil {
+			t.Fatalf("queueHeader(%q): %v", name, err)
+		}
+	}
+	check := func(want ...string) {
+		t.Helper()
+		if err := w.sendRequest("GET", "/headers"); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		var got []string
+		for line := range strings.Lines(string(w.ev.Output.Body)) {
+			if strings.HasPrefix(line, "X-") {
+				got = append(got, strings.TrimSpace(line))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("custom headers = %q, want %q", got, want)
+		}
+	}
+	queue("X-A", "first")
+	queue("x-a", "second")
+	queue("X-B", "b")
+	check("X-A: second", "X-B: b")
+	check("X-A: target")
+}
+
+// TestAFailedCallUsesUpItsSetup: a send that never reaches the server still consumes the
+// steps before it.
+func TestAFailedCallUsesUpItsSetup(t *testing.T) {
+	t.Parallel()
+	w, _ := chainWorld(t, 0, nil, nil)
+	w.target = "nope"
+	if err := errors.Join(w.queueStatus(404), w.queueHeader("X-A", "a")); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := w.sendRequest("GET", "/a"); err == nil {
+		t.Fatal("send to an unknown target succeeded")
+	}
+	if w.pendingStatus != 0 || len(w.pendingHeaders) != 0 {
+		t.Errorf("still queued: status %d, headers %v", w.pendingStatus, w.pendingHeaders)
+	}
+}
+
+// TestHeaderValuesNeverAppearInErrors covers each way a queued header makes its send fail,
+// and failures that have nothing to do with the header.
+func TestHeaderValuesNeverAppearInErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		header, value string // value holds "s3cret"
+		path          string // empty means "/a"
+		want          string // "URL" stands for the server's address
+	}{
+		{name: "LF", header: "x-key", value: "s3cret\nX-B: b", want: `call #1: header "X-Key": value contains a line break`},
+		{name: "CR", header: "X-Key", value: "s3cret\rX-B: b", want: `call #1: header "X-Key": value contains a line break`},
+		{name: "placeholder", header: "X-Key", value: "{{s3cret}}", want: `call #1: header "X-Key": {{name}} placeholders are not supported yet`},
+		{name: "unclosed placeholder", header: "X-Key", value: "{{s3cret", want: `call #1: header "X-Key": {{name}} placeholders are not supported yet`},
+		{name: "reserved", header: "baggage", value: "s3cret", want: `call #1: GET URL/a: engine: request header "Baggage" is reserved for correlation`},
+		{
+			name: "managed by the client", header: "host", value: "s3cret",
+			want: `call #1: GET URL/a: engine: request header "Host" is managed by the HTTP client and cannot be set`,
+		},
+		{
+			name: "value the transport refuses", header: "X-Key", value: "s3cret\x00",
+			want: `call #1: GET URL/a: engine: call GET URL/a: http: GET URL/a for run "r": Get "URL/a": net/http: invalid header field value for "X-Key"`,
+		},
+		{
+			name: "name the transport refuses", header: "X Key", value: "s3cret",
+			want: `call #1: GET URL/a: engine: call GET URL/a: http: GET URL/a for run "r": Get "URL/a": net/http: invalid header field name "X Key"`,
+		},
+		{name: "invalid path", header: "X-Key", value: "s3cret", path: "a", want: `call #1: GET a: engine: path "a" must start with "/"`},
+		{
+			name: "status rule", header: "X-Key", value: "s3cret", path: "/missing",
+			want: `call #1: GET URL/missing returned 404, expected 2xx; declare it with "the next response has status 404"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w, srv := chainWorld(t, 0, nil, nil)
+			if err := w.queueHeader(tt.header, tt.value); err != nil {
+				t.Fatalf("queueHeader: %v", err)
+			}
+			path := tt.path
+			if path == "" {
+				path = "/a"
+			}
+			err := w.sendRequest("GET", path)
+			if want := strings.ReplaceAll(tt.want, "URL", srv.URL); err == nil || err.Error() != want {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("error %q contains the header value", err)
+			}
+		})
+	}
+}
+
+// TestHeaderValuesNeverAppearInFindings covers the messages that quote a step's text: the
+// static findings, and the failure a run reports for the same feature.
+func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
+	t.Parallel()
+	const redacted = `the next request has header \"Authorization\" set to \"<redacted>\"`
+	tests := []struct {
+		name      string
+		steps     string
+		wantClass string
+		want      string
+	}{
+		{
+			name:      "surplus argument",
+			steps:     "Given the next request has header \"Authorization\" set to \"s3cret\"\n\"\"\"\nx\n\"\"\"\n",
+			wantClass: "step-argument", want: `step "` + redacted + `" carries a docstring`,
+		},
+		{
+			name:      "stray quote in the value",
+			steps:     "Given the next request has header \"Authorization\" set to \"a\"s3cret\"\n",
+			wantClass: "unbound-step", want: `no step matches "` + redacted + `"`,
+		},
+		{
+			name:      "contributed phrase for the same sentence",
+			steps:     "Given the next request has header \"Authorization\" set to \"ambiguous s3cret\"\n",
+			wantClass: "ambiguous-step", want: `step "` + redacted + `" matches 2 step definitions`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			eng := customComparatorEngine(t, withComparator("overlap", &validationComparator{
+				name:    "overlap",
+				phrases: []core.ContributedPhrase{wellFormed(`^the next request has header "Authorization" set to "ambiguous (.+)"$`)},
+			}))
+			feature := "Feature: f\nScenario: s\n" + tt.steps
+			pats, args, _, err := EngineStepChecks(eng)
+			if err != nil {
+				t.Fatalf("EngineStepChecks: %v", err)
+			}
+			check := SuiteCheck{Engine: eng, Patterns: pats, Arguments: args}
+			findings := check.Feature(writeFeature(t, t.TempDir(), "f.feature", feature))
+			if len(findings) != 1 || findings[0].Class != tt.wantClass || !strings.HasPrefix(findings[0].Message, tt.want) {
+				t.Errorf("findings = %+v, want one %s that starts with %q", findings, tt.wantClass, tt.want)
+			}
+			if sr := runOneScenario(t, eng, feature); sr.Pass || strings.Contains(strings.Join(sr.Reasons, "; "), "s3cret") {
+				t.Errorf("Pass = %v, reasons = %q; want a failure without the header value", sr.Pass, sr.Reasons)
+			}
+		})
 	}
 }
