@@ -325,6 +325,38 @@ func TestCELCompileCapture(t *testing.T) {
 	}
 }
 
+func TestCELCompilePoll(t *testing.T) {
+	t.Parallel()
+	c, ok := NewCEL(nil).(interface{ CompilePoll(expr string) error })
+	if !ok {
+		t.Fatal("the cel comparator cannot check a poll condition")
+	}
+	tests := []struct {
+		name    string
+		expr    string
+		wantErr string // prefix; empty means the condition is accepted
+	}{
+		{name: "response variables", expr: `status == 200 && body.status in ["shipped", "rejected"] && bodyText != answer`},
+		{name: "computed value", expr: `size(body.items) > 2`},
+		{name: "trace variable", expr: `body.done == true && tokens < 10`, wantErr: `references trace variable "tokens"`},
+		{name: "trace list", expr: `"api" in services`, wantErr: `references trace variable "services"`},
+		{name: "not a condition", expr: `status`, wantErr: `cel: expression "status" must evaluate to bool, got int`},
+		{name: "syntax error", expr: `status ==`, wantErr: `cel: compiling "status =="`},
+		{name: "unknown variable", expr: `stauts == 200`, wantErr: `cel: compiling "stauts == 200"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for range 2 { // an expression that `the run satisfies` accepts is cached, and still refused here
+				err := c.CompilePoll(tt.expr)
+				if (err == nil) != (tt.wantErr == "") || err != nil && !strings.HasPrefix(err.Error(), tt.wantErr) {
+					t.Errorf("CompilePoll error = %v, want prefix %q", err, tt.wantErr)
+				}
+			}
+		})
+	}
+}
+
 func TestCELCapture(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

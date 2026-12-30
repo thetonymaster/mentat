@@ -48,6 +48,7 @@ Shared derivations:
 - Selector values for `span.status` and `span.kind` must be canonical spellings from `internal/trace`; others are rejected at parse time.
 - Containment and fan-out checks need non-empty, unique span IDs.
 - `cel` computes only the variables an expression references. `NeedsTrace` reports whether any of them comes from the trace.
+- `CompilePoll` accepts a boolean expression over the output variables, for the poll step, which evaluates it through `Compare`.
 - `Capture` returns one value of a response as text, for the chain steps. `CompileCapture` accepts only a selection over an output variable. A string, a boolean or an exact 64-bit integer is returned; null, a list, a map or any other number is an error, and so is a body that is not JSON when the expression reads `body`.
 - `aggregate-cel` binds `runId`, `failed` and `failureKind` for every run. It binds `status`, `exitCode`, `bodyText` and `answer` for every run except driver-failed ones.
 - `aggregate-cel` binds `tokens`, `cost`, `errors`, `latencyMs`, `tools` and `services` only when the expression selects them as `r.<field>`, and only for runs that did not fail and have a trace. Guard them with `!r.failed`; reading an unbound field is an error.

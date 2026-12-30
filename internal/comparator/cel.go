@@ -93,6 +93,26 @@ func (c *celComparator) NeedsTrace(expr string) (bool, error) {
 	return slices.ContainsFunc(prg.References(), func(name string) bool { return traceVars[name] }), nil
 }
 
+// CompilePoll checks a condition that a poll step evaluates over each response. A poll runs
+// while the trace is still incomplete, so its condition cannot read it.
+func (c *celComparator) CompilePoll(expr string) error {
+	prg, err := c.program(expr)
+	if err != nil {
+		return err
+	}
+	return refuseTrace(prg.References())
+}
+
+// refuseTrace returns an error when one of the variables is computed from the trace.
+func refuseTrace(refs []string) error {
+	for _, name := range refs {
+		if traceVars[name] {
+			return fmt.Errorf("references trace variable %q", name)
+		}
+	}
+	return nil
+}
+
 // CompileCapture checks an expression that a chain step saves a value with. It must pick a
 // value out of the response: a computed value could lose digits on the way.
 func (c *celComparator) CompileCapture(expr string) error {
@@ -111,10 +131,8 @@ func (c *celComparator) capture(expr string) (*celengine.ValueProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range prg.References() {
-		if traceVars[name] {
-			return nil, fmt.Errorf("references trace variable %q", name)
-		}
+	if err := refuseTrace(prg.References()); err != nil {
+		return nil, err
 	}
 	if !prg.IsSelection() {
 		return nil, errors.New("capture must be a selection such as body.items[0].id")
