@@ -199,6 +199,10 @@ func (s *Session) headers(request map[string]string) (map[string]string, error) 
 		switch key {
 		case headerBaggage, "Traceparent", "Tracestate", "X-Scenario":
 			return nil, fmt.Errorf("engine: request header %q is reserved for correlation", key)
+		// The HTTP client drops the first four when they are set as request headers, without
+		// an error. Over HTTP/2 it quotes the value of the other two in its error.
+		case "Host", "Content-Length", "Transfer-Encoding", "Trailer", "Connection", "Upgrade":
+			return nil, fmt.Errorf("engine: request header %q is managed by the HTTP client and cannot be set", key)
 		}
 		out[key] = v
 	}
