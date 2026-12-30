@@ -13,26 +13,24 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/baggage"
+	"go.uber.org/mock/gomock"
 
 	"github.com/thetonymaster/mentat/internal/config"
 	"github.com/thetonymaster/mentat/internal/core"
+	"github.com/thetonymaster/mentat/internal/core/mocks"
 	"github.com/thetonymaster/mentat/internal/correlate"
 	"github.com/thetonymaster/mentat/internal/engine"
 	"github.com/thetonymaster/mentat/internal/store"
 	"github.com/thetonymaster/mentat/internal/trace"
 )
 
-// recordingStore is a trace store the system under test writes to while a chain runs. Each
-// method delegates to an InMemStore over the current traces, so the payload encoding and
-// the re-aliasing of roots are the ones the other hermetic tests use. It is hand-written
-// because these tests check spans, not calls.
+// recordingStore holds the traces that the system under test writes while a chain runs. The
+// engine reads them through the mock that traceStore returns.
 type recordingStore struct {
 	mu     sync.Mutex
 	traces map[string]*trace.Trace
 	spans  int
 }
-
-var _ core.TraceStore = (*recordingStore)(nil)
 
 // record appends one root span to the trace of runID.
 func (s *recordingStore) record(runID, name string) {
@@ -53,26 +51,32 @@ func (s *recordingStore) record(runID, name string) {
 	tr.Spans = append(tr.Spans, sp)
 }
 
-func (s *recordingStore) Query(ctx context.Context, q core.TraceQuery) ([]core.TraceRef, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return store.NewInMemStore(s.traces).Query(ctx, q)
-}
-
-func (s *recordingStore) FetchPayload(ctx context.Context, id string) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return store.NewInMemStore(s.traces).FetchPayload(ctx, id)
-}
-
-func (s *recordingStore) DecodePayload(id string, payload []byte) (*trace.Trace, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return store.NewInMemStore(s.traces).DecodePayload(id, payload)
-}
-
-func (s *recordingStore) Caps() core.StoreCaps {
-	return store.NewInMemStore(nil).Caps()
+// traceStore returns a mock whose methods delegate to an InMemStore over the current traces,
+// so the payload encoding and the re-aliasing of roots are the ones the other hermetic tests
+// use. Any number of calls is fine: these tests check spans.
+func (s *recordingStore) traceStore(t *testing.T) core.TraceStore {
+	t.Helper()
+	m := mocks.NewMockTraceStore(gomock.NewController(t))
+	m.EXPECT().Query(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, q core.TraceQuery) ([]core.TraceRef, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return store.NewInMemStore(s.traces).Query(ctx, q)
+		})
+	m.EXPECT().FetchPayload(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(ctx context.Context, id string) ([]byte, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return store.NewInMemStore(s.traces).FetchPayload(ctx, id)
+		})
+	m.EXPECT().DecodePayload(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(id string, payload []byte) (*trace.Trace, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return store.NewInMemStore(s.traces).DecodePayload(id, payload)
+		})
+	m.EXPECT().Caps().AnyTimes().Return(store.NewInMemStore(nil).Caps())
+	return m
 }
 
 // chainHarness is a system under test, the trace store it reports to, and an engine whose
@@ -134,7 +138,7 @@ func newChainHarness(t *testing.T, edit func(*config.Config), opts ...engine.Opt
 	var runs atomic.Int64
 	seqID := func() string { return fmt.Sprintf("r%d", runs.Add(1)) }
 	cor := correlate.New(seqID, correlate.PollConfig{Interval: time.Millisecond, StableFor: 1, Timeout: time.Second})
-	eng, err := engine.Build(mustResolve(t, cfg), st, cor, opts...)
+	eng, err := engine.Build(mustResolve(t, cfg), st.traceStore(t), cor, opts...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
