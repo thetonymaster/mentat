@@ -162,15 +162,17 @@ smaller choices are in [research.md](./research.md), under each ticket.
         `Connection` or `Upgrade`. The HTTP client drops the first four, and can quote the
         value of the other two in an error.
     *   The engine itself refuses an existing drive step on a `base_url` target.
+    *   A password in a target's URL is hidden in errors and in the log. A path that does not
+        parse, such as `/a%zz`, is refused before the request.
 *   **Setup steps (#68).**
     *   `the next response has status NNN` refuses every status below 100, not only 000.
     *   The existing findings `unbound-step`, `ambiguous-step` and `step-argument`, and the
         report, also hide header values. godog's console output does not: it prints each
         step as written.
     *   Only a header step written as defined shows its name. Any other step text that
-        contains both `request` and `header` is cut after the word `header`, or at a double
-        quote ahead of it, and ends in `<redacted>`, because a mistyped step can hold the
-        value anywhere. This also shortens some messages about steps that hold no secret.
+        contains both `request` and `header` is replaced by
+        `<redacted: a step about a request header>`, because a mistyped step can hold the
+        value anywhere. This also hides some steps that hold no secret.
 *   **Lazy fetch (#69).** `chainCEL` returns a struct that embeds `ChainCEL`, because of
     the `ireturn` linter. `the run satisfies` asks `NeedsTrace` only inside a chain.
 *   **Pre-check (#70).**
@@ -178,7 +180,8 @@ smaller choices are in [research.md](./research.md), under each ticket.
         a step is `chain-mixed-steps` only.
     *   `drive-after-trace` needs a request before the assertion.
     *   No finding class covers a path without a leading `/`, a declared status below 100, or
-        poll durations out of range. `mentat validate` passes them, and only a run finds them.
+        poll durations out of range: §5 defines none. `mentat validate` passes them, and only
+        a run finds them. This also settles the scope of #70.
     *   A chain finding replaces the `no-run` or `unknown-target` finding of the same line.
 *   **Saved values (#71, #72).**
     *   `CompileValue` accepts any result type; the selection rule limits it.
@@ -1576,8 +1579,8 @@ the go-coder agent.
         `SettleRaw: "0s"` matters: with no completeness block an http target
         settles for 5s (`config.go:194-197`), longer than the correlator's 1s
         timeout, and guard (a) would fail before any mutation.
-    *   **Store:** a hand-written `recordingStore` implementing all four
-        `core.TraceStore` methods (`core.go:297-311`): `Query`, `FetchPayload`,
+    *   **Store:** a `recordingStore` behind the generated `MockTraceStore`, which
+        delegates all four `core.TraceStore` methods (`core.go:297-311`): `Query`, `FetchPayload`,
         `DecodePayload` and `Caps`.
         *   It holds `map[string]*trace.Trace` under a mutex. Each method takes
             the lock, builds `store.NewInMemStore(m)` over the map, and
@@ -1587,8 +1590,7 @@ the go-coder agent.
         *   The `httptest` handler reads `test.run.id` from each request's
             `baggage` header and appends one root span, named after the
             request (for example `POST /things`), to that run's trace.
-        *   A hand-written stub fits here because these tests check spans, not
-            call counts.
+        *   The mock accepts any number of calls, because these tests check spans.
     *   **Request log:** the handler also counts requests that carry
         `test.run.id`.
     *   **Guard (g) server:** `GET /things/7` keeps a counter and answers

@@ -603,8 +603,9 @@ Choices the spec leaves open:
   definition matches, no name is `undefined-var`, because that step may be the one that saves it.
 - An empty body is an error when a capture reads `body`. `the run satisfies` still reads it as
   null.
-- A body with a number that a double cannot hold, such as `1e400`, cannot be read at all, as
-  in `the run satisfies`. One that only loses digits is an error for its own capture alone.
+- A number that is not an exact 64-bit integer, one beyond a double such as `1e400`
+  included, is an error for its own capture alone. `the run satisfies` still cannot read a
+  body with a number beyond a double.
 
 Choices that differ from the spec's text:
 
@@ -930,6 +931,5 @@ changed, so there is no new `Intersects` result.
   They now read exact copies, and a Chain row without a copy fails the test too.
 - `mentat validate --help` did not name placeholders, saved values or polls.
   `TestValidateUsageListsTheChecksItPerforms` was red for each before the text changed.
-- Not covered: a value ahead of the word `header` without a double quote before it
-  (`the next request has s3cret as header "X"`), and a step that misspells `request` or
-  `header`. Nothing marks such text as a header step.
+- Not covered: a step that misspells `request` or `header`. Nothing marks such text as a
+  header step.
