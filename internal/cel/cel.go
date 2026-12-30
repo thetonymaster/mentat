@@ -2,9 +2,13 @@ package cel
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	celgo "github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
+	"github.com/google/cel-go/common/operators"
+	"github.com/google/cel-go/common/types"
 )
 
 // Variable names declared in the CEL environment. They are the contract between
@@ -79,23 +83,100 @@ type Program struct {
 // Compile type-checks expr against the schema. It returns a descriptive error on
 // a syntax error, an unknown variable, a type error, or a non-bool result type.
 func (e *Engine) Compile(expr string) (*Program, error) {
-	ast, iss := e.env.Compile(expr)
-	if iss != nil && iss.Err() != nil {
-		return nil, fmt.Errorf("cel: compiling %q: %w", expr, iss.Err())
+	ast, err := e.check(expr)
+	if err != nil {
+		return nil, err
 	}
 	// Result type must be bool (no silent fallback — invariant 4).
 	if !ast.OutputType().IsExactType(celgo.BoolType) {
 		return nil, fmt.Errorf("cel: expression %q must evaluate to bool, got %s", expr, ast.OutputType())
 	}
+	prg, refs, err := e.program(expr, ast)
+	if err != nil {
+		return nil, err
+	}
+	return &Program{expr: expr, prg: prg, refs: refs}, nil
+}
+
+// ValueProgram is a type-checked, compiled CEL expression whose result may have any type.
+type ValueProgram struct {
+	expr      string
+	prg       celgo.Program
+	refs      []string
+	selection bool
+}
+
+// CompileValue is Compile without the rule that the result is a bool. The caller decides
+// which results it accepts.
+func (e *Engine) CompileValue(expr string) (*ValueProgram, error) {
+	ast, err := e.check(expr)
+	if err != nil {
+		return nil, err
+	}
+	prg, refs, err := e.program(expr, ast)
+	if err != nil {
+		return nil, err
+	}
+	return &ValueProgram{expr: expr, prg: prg, refs: refs, selection: e.isSelection(ast.NativeRep().Expr())}, nil
+}
+
+// References returns the schema variables the expression uses, sorted.
+func (p *ValueProgram) References() []string { return slices.Clone(p.refs) }
+
+// IsSelection reports whether the expression only picks a value out of one variable, such
+// as body.items[0].id: it computes nothing, so the result is a value the caller bound.
+func (p *ValueProgram) IsSelection() bool { return p.selection }
+
+// Eval runs the program against a bound variable map and returns the result as a Go value,
+// nil for null.
+func (p *ValueProgram) Eval(vars map[string]any) (any, error) {
+	out, _, err := p.prg.Eval(vars)
+	if err != nil {
+		return nil, fmt.Errorf("cel: evaluating %q: %w", p.expr, err)
+	}
+	if out == types.NullValue { // its Value is a protobuf enum
+		return nil, nil
+	}
+	return out.Value(), nil
+}
+
+// isSelection accepts a schema variable, a field of a selection, and a selection indexed by
+// a literal. has(body.a) is a select node too, but it answers a question about the field.
+func (e *Engine) isSelection(x celast.Expr) bool {
+	switch x.Kind() {
+	case celast.IdentKind:
+		return e.declared[x.AsIdent()]
+	case celast.SelectKind:
+		return !x.AsSelect().IsTestOnly() && e.isSelection(x.AsSelect().Operand())
+	case celast.CallKind:
+		call := x.AsCall()
+		return call.FunctionName() == operators.Index &&
+			call.Args()[1].Kind() == celast.LiteralKind && e.isSelection(call.Args()[0])
+	}
+	return false
+}
+
+// check parses expr and type-checks it against the schema.
+func (e *Engine) check(expr string) (*celgo.Ast, error) {
+	ast, iss := e.env.Compile(expr)
+	if iss != nil && iss.Err() != nil {
+		return nil, fmt.Errorf("cel: compiling %q: %w", expr, iss.Err())
+	}
+	return ast, nil
+}
+
+// program builds the runnable form of a checked expression, and lists the schema variables
+// it uses.
+func (e *Engine) program(expr string, ast *celgo.Ast) (celgo.Program, []string, error) {
 	refs, err := references(ast, e.declared)
 	if err != nil {
-		return nil, fmt.Errorf("cel: extracting references from %q: %w", expr, err)
+		return nil, nil, fmt.Errorf("cel: extracting references from %q: %w", expr, err)
 	}
 	prg, err := e.env.Program(ast)
 	if err != nil {
-		return nil, fmt.Errorf("cel: building program for %q: %w", expr, err)
+		return nil, nil, fmt.Errorf("cel: building program for %q: %w", expr, err)
 	}
-	return &Program{expr: expr, prg: prg, refs: refs}, nil
+	return prg, refs, nil
 }
 
 // references returns the declared schema variables the expression uses, sorted.

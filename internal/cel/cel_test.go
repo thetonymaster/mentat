@@ -115,3 +115,85 @@ func TestEngineEval(t *testing.T) {
 		})
 	}
 }
+
+// TestCompileValue covers what an expression evaluates to, and which expressions count as
+// a selection: one variable, then fields and literal indexes.
+func TestCompileValue(t *testing.T) {
+	t.Parallel()
+	vars := map[string]any{
+		VarStatus:   int64(201),
+		VarBodyText: "raw",
+		VarBody: map[string]any{
+			"id": "a", "order-id": "b", "n": int64(7), "none": nil,
+			"items": []any{map[string]any{"id": "c"}},
+		},
+	}
+	tests := []struct {
+		name          string
+		expr          string
+		want          any
+		wantRefs      []string
+		wantSelection bool
+		wantErr       string // fragment of the compile error
+		wantEvalErr   string
+	}{
+		{name: "variable", expr: `status`, want: int64(201), wantRefs: []string{VarStatus}, wantSelection: true},
+		{name: "text variable", expr: `bodyText`, want: "raw", wantRefs: []string{VarBodyText}, wantSelection: true},
+		{name: "field", expr: `body.id`, want: "a", wantRefs: []string{VarBody}, wantSelection: true},
+		{name: "parentheses", expr: `(body).id`, want: "a", wantRefs: []string{VarBody}, wantSelection: true},
+		{name: "index and field", expr: `body.items[0].id`, want: "c", wantRefs: []string{VarBody}, wantSelection: true},
+		{name: "quoted key", expr: `body["order-id"]`, want: "b", wantRefs: []string{VarBody}, wantSelection: true},
+		{name: "null", expr: `body.none`, want: nil, wantRefs: []string{VarBody}, wantSelection: true},
+		{name: "missing key", expr: `body.nope`, wantRefs: []string{VarBody}, wantSelection: true, wantEvalErr: `cel: evaluating "body.nope": no such key: nope`},
+		{name: "trace variable", expr: `tools[0]`, wantRefs: []string{VarTools}, wantSelection: true, wantEvalErr: `cel: evaluating "tools[0]"`},
+		{name: "operator", expr: `body.n * 2`, want: int64(14), wantRefs: []string{VarBody}},
+		{name: "comparison", expr: `status == 201`, want: true, wantRefs: []string{VarStatus}},
+		{name: "conversion", expr: `int(double(body.n))`, want: int64(7), wantRefs: []string{VarBody}},
+		{name: "presence test", expr: `has(body.id)`, want: true, wantRefs: []string{VarBody}},
+		{name: "method", expr: `bodyText.size()`, want: int64(3), wantRefs: []string{VarBodyText}},
+		{name: "computed index", expr: `body.items[status - 201].id`, want: "c", wantRefs: []string{VarBody, VarStatus}},
+		{name: "selection from a computed value", expr: `[body][0].id`, want: "a", wantRefs: []string{VarBody}},
+		{name: "string literal", expr: `"x"`, want: "x", wantRefs: []string{}},
+		{name: "a type is not a variable", expr: `int`, wantRefs: []string{}},
+		{name: "syntax error", expr: `body.`, wantErr: `cel: compiling "body."`},
+		{name: "unknown variable", expr: `headers.id`, wantErr: "undeclared reference to 'headers'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			eng, err := NewEngine()
+			if err != nil {
+				t.Fatalf("NewEngine: %v", err)
+			}
+			prg, err := eng.CompileValue(tt.expr)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CompileValue(%q): %v", tt.expr, err)
+			}
+			if got := prg.References(); !reflect.DeepEqual(got, tt.wantRefs) {
+				t.Errorf("References() = %q, want %q", got, tt.wantRefs)
+			}
+			if got := prg.IsSelection(); got != tt.wantSelection {
+				t.Errorf("IsSelection() = %v, want %v", got, tt.wantSelection)
+			}
+			got, err := prg.Eval(vars)
+			if tt.wantEvalErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantEvalErr) {
+					t.Errorf("Eval error = %v, want one containing %q", err, tt.wantEvalErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Eval: %v", err)
+			}
+			if tt.expr != "int" && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Eval() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
