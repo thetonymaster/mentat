@@ -436,6 +436,31 @@ tree must also build.
   Before changing the ledger, read the contract; the rule must keep reading span
   attributes only, so the correlator stays free of any broker dependency.
 
+- **017 — HTTP chains.** Implemented 2026-12-30, tickets #66 to #73. Design, deviations and
+  evidence: `specs/017-http-chains/spec.md` and `research.md`.
+
+  A scenario can send several HTTP requests as one run, save values from a response, and poll
+  until a response meets a condition. The proof is seven hermetic guards, each seen red under
+  a mutation, and four eventflow scenarios. They pass on the healthy app, and `ship_unpaid`,
+  `late_ship_unpaid` and `oversell` fail them. The results of `orders.feature` did not change.
+
+  What differed from the plan:
+
+  - **A red scenario was weaker proof than the spec assumed.** The spec said that the
+    declined-card chain fails under `late_ship_unpaid` because the ledger wait brings the
+    shipment in, made 12s late. With shipping idle, the same chain in settle mode (5s) failed
+    too: shipping's `receive` span exists milliseconds after the order. An assertion on
+    `shipment.create` separates the two modes: found 1 in ledger mode, 0 in settle mode.
+    Behind a backlog of two orders the original chain does too: settle mode passed it, ledger
+    mode failed it.
+  - **"Header values never appear" covers what Mentat writes.** godog's console output prints
+    steps as written.
+  - **Go's HTTP client drops or quotes some request headers**, so chain steps refuse them.
+
+  Rules learned: **run the control.** To claim that a mechanism causes a failure, turn that
+  mechanism off and see the failure go away. And **match a failure on text that only the
+  causal failure has**: `shipping` is also in the message of a ledger timeout.
+
 - **015 — CLI/`mentatctl` UX.** Renumbered from 013 to 014 on 2026-09-11, then from 014 to
   015 the same day by the entry above.
 

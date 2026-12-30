@@ -131,7 +131,7 @@ Single-context; design decisions are in `specs/` and `docs/feature-history.md`. 
 
 ## Standing rules from shipped features
 
-Features 001–014 are shipped; 015 (CLI/`mentatctl` UX) is next on the roadmap.
+Features 001–014, 016 and 017 are shipped; 015 (CLI/`mentatctl` UX) is next on the roadmap.
 Retrospectives, with the measurements behind these rules, are in
 `docs/feature-history.md`: read the entry for an area before changing it, and add new
 retrospectives there.
@@ -165,6 +165,17 @@ retrospectives there.
 - **Pattern overlap is decided by `Intersects` (`internal/steps/disjoint.go`).** Read
   `specs/013-builtin-pattern-disjointness/research.md` R1–R8 and `contracts/decider.md`
   before changing it. Its cost is bounded per pair, per analysis and in output; keep all three.
+
+**Chains** (`specs/017-http-chains/spec.md`)
+
+- **A session has one run id.** `engine.BeginSession` issues it once, every send carries it,
+  and the trace is fetched at most once, after the last request.
+- **Poll attempts are untraced.** Their number depends on timing, so they carry no run id and
+  no baggage.
+- **`outputOnly` on a `stepDef` defaults to false, meaning the row reads the trace.** Set it
+  only on a row that judges the response alone.
+- **Chain steps never share a scenario with the existing drive steps.** Those start a run of
+  their own, and only the latest run would be judged.
 
 **godog v0.15.1** (measured; re-measure on a version bump)
 

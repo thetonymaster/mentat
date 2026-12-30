@@ -23,7 +23,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   - `the next request has header "X" set to "v"` and `the next response has status 404`
     shape the next request only. The header replaces the target's header of the same name;
     the status must match exactly. Correlation headers, and headers the HTTP client manages
-    (such as `Host`), cannot be set. Errors and reports do not show header values.
+    (such as `Host`), cannot be set. Errors and reports do not show header values, but the
+    console output prints each step as written, so a real token belongs in the target's
+    `headers` in `mentat.yaml`.
   - `I save "id" from body.id` keeps a value of the latest response, and `{{id}}` puts it
     into the path, query, header values or JSON body of a later request of the same
     scenario, escaped for that place. The expression is CEL and may only select, as in
@@ -48,6 +50,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     poll), `legacy-step-on-base-url`, `undefined-var` (a
     `{{name}}` that no earlier step saved), `bad-placeholder` and, for the expression of a
     save or a poll, `bad-cel`.
+  - `tracelab/eventflow` has four chain scenarios (`features/chain.feature`), and its
+    `verify.sh` shows that three injected defects fail them for the right reason.
   - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
     error at load.
   - An HTTP target with neither key now fails with `http.url (one endpoint) or
