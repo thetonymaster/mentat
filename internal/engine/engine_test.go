@@ -2387,3 +2387,26 @@ func TestDriveTimesOutWaitingForASlot(t *testing.T) {
 		})
 	}
 }
+
+// TestSingleDriveRefusesABaseURLTarget: a target with only http.base_url has no request
+// for a single drive to send, so the drive stops before a run id is issued instead of
+// reaching the driver with an empty URL.
+func TestSingleDriveRefusesABaseURLTarget(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	eng, err := Build(mustResolve(t, config.Config{Targets: map[string]config.Target{
+		"api": {Adapter: "http", HTTP: config.HTTP{BaseURL: "http://h"}},
+	}}), mocks.NewMockTraceStore(ctrl), mocks.NewMockCorrelator(ctrl)) // no Inject expected
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	const want = `engine: target "api" uses http.base_url; use "I send METHOD \"/path\"" instead`
+	if _, err := eng.Drive(context.Background(), "api", nil); err == nil || err.Error() != want {
+		t.Errorf("Drive error = %v, want %q", err, want)
+	}
+	for _, parallel := range []bool{false, true} {
+		if _, err := eng.DriveNInput(context.Background(), "api", nil, "{}", 2, parallel); err == nil || err.Error() != want {
+			t.Errorf("DriveNInput(parallel=%v) error = %v, want %q", parallel, err, want)
+		}
+	}
+}

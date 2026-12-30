@@ -362,6 +362,10 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 	if !ok {
 		return core.Evidence{}, fmt.Errorf("engine: no driver for adapter %q", t.Adapter)
 	}
+	// Such a target names no single request to send; only a Session can drive it.
+	if t.HTTP.BaseURL != "" {
+		return core.Evidence{}, fmt.Errorf(`engine: target %q uses http.base_url; use "I send METHOD \"/path\"" instead`, target)
+	}
 	// The target's resolved run budget bounds this run (feature 003). The run context
 	// derives its deadline from the scenario context and the budget timeout, so
 	// cancellation composes: whichever bound (scenario, budget, poll) fires first wins.
