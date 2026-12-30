@@ -2,6 +2,7 @@ package comparator
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +197,13 @@ func TestToolSequence_Exported(t *testing.T) {
 			tr:      toolTraceMissingName(),
 			wantErr: true,
 		},
+		{
+			// Reports derive the tool sequence of non-agent traces too, so the
+			// tools guard must not live in the shared scan (spec 018).
+			name: "uninstrumented trace yields an empty list, not an error",
+			tr:   httpOnlyTrace(),
+			want: nil,
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -246,6 +254,12 @@ func TestSequenceServiceKind(t *testing.T) {
 			wantPass: false,
 		},
 		{
+			name:     "service forbidden passes without any gen_ai operation (not guarded)",
+			ev:       core.Evidence{Trace: svcTrace("checkout")},
+			exp:      SequenceExpectation{Kind: "service", Forbidden: []string{"delete_db"}},
+			wantPass: true,
+		},
+		{
 			name:     "service deduplicates repeated service spans",
 			ev:       core.Evidence{Trace: svcTrace("gateway", "gateway", "auth")},
 			exp:      SequenceExpectation{Kind: "service", Order: []string{"gateway", "auth"}},
@@ -273,6 +287,68 @@ func TestSequenceServiceKind(t *testing.T) {
 			}
 			if !tt.wantErr && got.Pass != tt.wantPass {
 				t.Fatalf("Pass = %v, want %v; reasons = %v", got.Pass, tt.wantPass, got.Reasons)
+			}
+		})
+	}
+}
+
+// TestSequenceToolsGuard proves a tool assertion cannot pass when no span
+// carries gen_ai.operation.name, while a real zero-tool run still can.
+func TestSequenceToolsGuard(t *testing.T) {
+	t.Parallel()
+	const guardText = "tool calls not observable: none of the 1 spans carries gen_ai.operation.name; " +
+		"instrument the agent with gen_ai semantic conventions, or drop the tool assertion"
+	tests := []struct {
+		name       string
+		tr         *trace.Trace
+		exp        SequenceExpectation
+		wantErrSub string // empty means pass with no error
+	}{
+		{
+			name:       "default kind forbidden on an uninstrumented trace errors",
+			tr:         httpOnlyTrace(),
+			exp:        SequenceExpectation{Forbidden: []string{"delete_db"}},
+			wantErrSub: guardText,
+		},
+		{
+			name:       "tool kind forbidden on an uninstrumented trace errors",
+			tr:         httpOnlyTrace(),
+			exp:        SequenceExpectation{Kind: "tool", Forbidden: []string{"delete_db"}},
+			wantErrSub: guardText,
+		},
+		{
+			name:       "order on an uninstrumented trace errors with the guard text",
+			tr:         httpOnlyTrace(),
+			exp:        SequenceExpectation{Order: []string{"search"}},
+			wantErrSub: guardText,
+		},
+		{
+			name: "instrumented agent that called no tools passes",
+			tr:   traceWithTools(),
+			exp:  SequenceExpectation{Forbidden: []string{"delete_db"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := NewSequence().Compare(context.Background(), core.Evidence{Trace: tt.tr}, tt.exp)
+			if tt.wantErrSub == "" {
+				if err != nil || !got.Pass {
+					t.Fatalf("got Pass=%v reasons=%v err=%v, want a pass with no error", got.Pass, got.Reasons, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("got Pass=%v reasons=%v with no error, want error containing %q", got.Pass, got.Reasons, tt.wantErrSub)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrSub) {
+				t.Fatalf("err = %q, want it to contain %q", err, tt.wantErrSub)
+			}
+			if strings.HasPrefix(err.Error(), "sequence: ") {
+				t.Fatalf("err = %q: the step layer adds the comparator name, so the guard must not", err)
+			}
+			if strings.Contains(err.Error(), "not found in order") || got.Pass {
+				t.Fatalf("got Pass=%v err=%q, want only the guard error", got.Pass, err)
 			}
 		})
 	}

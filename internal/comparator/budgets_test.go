@@ -38,6 +38,15 @@ func rawAttrTrace(key, raw string) *trace.Trace {
 	}}}
 }
 
+// httpOnlyTrace builds an uninstrumented trace: one HTTP span and no gen_ai
+// attribute at all.
+func httpOnlyTrace() *trace.Trace {
+	return &trace.Trace{Spans: []*trace.Span{{
+		Name:  "GET /",
+		Attrs: map[string]string{"http.method": "GET"},
+	}}}
+}
+
 // costTrace builds a trace whose single span carries a cost_usd attribute.
 func costTrace(cost float64) *trace.Trace {
 	return &trace.Trace{Spans: []*trace.Span{{

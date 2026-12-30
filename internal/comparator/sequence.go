@@ -45,6 +45,9 @@ func (sequence) Compare(_ context.Context, ev core.Evidence, e core.Expectation)
 	switch exp.Kind {
 	case "", "tool":
 		noun = "tool"
+		if err := requireGenAIOps(ev.Trace); err != nil {
+			return core.Verdict{}, err
+		}
 		actual, err = toolSequence(ev.Trace)
 	case "service":
 		noun = "service"
@@ -88,6 +91,20 @@ func (sequence) Compare(_ context.Context, ev core.Evidence, e core.Expectation)
 		}
 	}
 	return v, nil
+}
+
+// requireGenAIOps errors when no span carries gen_ai.operation.name: without it no
+// tool call can be seen, so "called zero times" would be unverified, not true. One
+// such span anywhere in the forest is enough. It is not part of toolSequence, because
+// reports derive the tool sequence of non-agent traces, where an empty list is right.
+// The error has no comparator prefix: the step layer adds one.
+func requireGenAIOps(t *trace.Trace) error {
+	for _, s := range t.Spans {
+		if s.Attr(genai.Op) != "" {
+			return nil
+		}
+	}
+	return fmt.Errorf("tool calls not observable: none of the %d spans carries %s; instrument the agent with gen_ai semantic conventions, or drop the tool assertion", len(t.Spans), genai.Op)
 }
 
 // toolSequence returns the execute_tool names in start order (today's path).
