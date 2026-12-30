@@ -23,7 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   - `the next request has header "X" set to "v"` and `the next response has status 404`
     shape the next request only. The header replaces the target's header of the same name;
     the status must match exactly. Correlation headers, and headers the HTTP client manages
-    (such as `Host`), cannot be set. Errors and reports do not show header values, but the
+    (such as `Host`), cannot be set. Errors and reports do not show header values, a mistyped header step's included, but the
     console output prints each step as written, so a real token belongs in the target's
     `headers` in `mentat.yaml`.
   - `I save "id" from body.id` keeps a value of the latest response, and `{{id}}` puts it

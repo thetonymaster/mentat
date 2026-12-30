@@ -871,3 +871,65 @@ Full output with the final `want` texts, exit code on the last line:
   on the poll timeout, with the order at `paid`. Shipping and payment race, and a late `paid`
   replaces `shipped`. `@chain_declined` is not affected, because `shipped` and `cancelled`
   both end its poll.
+
+## Review fixes
+
+Fixes for the findings of the final review, mutated and logged as for #67. No step pattern
+changed, so there is no new `Intersects` result.
+
+- `HEAD` added to the row `I send`
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- `HEAD` added to the row `I send ... with body:`
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- `HEAD` added to the row `I poll`
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- status row takes `\d{3,4}`
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- save row takes `-` in names
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- header row takes an empty name
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` — Result: FAIL (chain_check_test.go:562: the chain rules read ^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$)
+  - VERIFY: Ran `TestChainPatternsArePinnedToTheirStepDefsRows` after the revert — Result: PASS
+- only a well-formed header step is redacted
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_header_"X-K"_set_to:` — Result: FAIL (chain_test.go:885: findings = [{File:TMP/f.feature Line:4 Class:unbound-step Message:no step matches "the next request has header \"X-K\" set to: \"s3cret\""}], want one unbound-step that starts with "no step matches \"", without )
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_header_"X-K"_set_to:` after the revert — Result: PASS
+- the words match in lower case only
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/The__Next` — Result: FAIL (chain_test.go:885: findings = [{File:TMP/f.feature Line:4 Class:unbound-step Message:no step matches "The Next\tREQUEST has HEADER \"X-K\" set to \"s3cret\""}], want one unbound-step that starts with "no step matches \"", without )
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/The__Next` after the revert — Result: PASS
+- a quote ahead of the word `header` is ignored
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_"X-K:` — Result: FAIL (chain_test.go:885: findings = [{File:TMP/f.feature Line:4 Class:unbound-step Message:no step matches "the next request has \"X-K: s3cret\" as a header <redacted>"}], want one unbound-step that starts with "no step matches \"", wit)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_"X-K:` after the revert — Result: PASS
+- the name may span quotes
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/.*set_to_"b"` — Result: FAIL (chain_test.go:885: findings = [{File:TMP/f.feature Line:4 Class:unbound-step Message:no step matches "the next request has header \"X-K\" is \"s3cret\" set to \"<redacted>\""}], want one unbound-step that starts with "no step matc)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/.*set_to_"b"` after the revert — Result: PASS
+- a step without the word `request` is cut too
+  - VERIFY: Ran `TestRedactHeaderValue/no_request` — Result: FAIL (chain_test.go:914: redactHeaderValue("the result contains \"header\"") = "the result contains <redacted>", want "the result contains \"header\"")
+  - VERIFY: Ran `TestRedactHeaderValue/no_request` after the revert — Result: PASS
+- the report keeps the step text
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_header_X-K` — Result: FAIL (chain_test.go:888: Pass = false, reasons = ["step is undefined: the next request has header X-K set to \"s3cret\""]; want a failure without the header value)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/the_next_request_has_header_X-K` after the revert — Result: PASS
+- the report keeps the text of an ambiguous step
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/mistyped_step_that_two` — Result: FAIL (chain_test.go:888: Pass = false, reasons = ["ambiguous step definition, step text: the request header \"X-K\" is \"s3cret\"\n matches:\n ^the request header \"X-K\" is (.+)$\n ^the request header \"([^\"]+)\" is \"([^\"]+)\"$"]; w)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/mistyped_step_that_two` after the revert — Result: PASS
+- the shorter step text is replaced first
+  - VERIFY: Ran `TestShorterStepDoesNotUncoverAHeaderValue` — Result: FAIL (chain_test.go:930: Pass = false, reasons = "step is undefined: the next request has header <redacted> set: \"s3cret\""; want a failure that ends in "step is undefined: the next request has header <redacted>")
+  - VERIFY: Ran `TestShorterStepDoesNotUncoverAHeaderValue` after the revert — Result: PASS
+
+- godog v0.15.1 puts the text of an undefined or ambiguous step into its error as written,
+  neither quoted nor escaped (`suite.go:277` and `suite.go:551`). The raw errors were seen in
+  the red runs: `step is undefined: <text>` and `ambiguous step definition, step text:
+  <text>`. The snippet for an undefined step goes to the console only.
+- The report hides the longest step text first. One step's text can be the start of
+  another's, and replacing it first left the rest of the longer one, with the value.
+- Before the fix the pin test was red, because the rules read shortened copies of the rows.
+  They now read exact copies, and a Chain row without a copy fails the test too.
+- `mentat validate --help` did not name placeholders, saved values or polls.
+  `TestValidateUsageListsTheChecksItPerforms` was red for each before the text changed.
+- Not covered: a value ahead of the word `header` without a double quote before it
+  (`the next request has s3cret as header "X"`), and a step that misspells `request` or
+  `header`. Nothing marks such text as a header step.

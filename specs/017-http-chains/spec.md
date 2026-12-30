@@ -163,16 +163,22 @@ smaller choices are in [research.md](./research.md), under each ticket.
         value of the other two in an error.
     *   The engine itself refuses an existing drive step on a `base_url` target.
 *   **Setup steps (#68).**
-    *   `the next response has status 000` is an error.
+    *   `the next response has status NNN` refuses every status below 100, not only 000.
     *   The existing findings `unbound-step`, `ambiguous-step` and `step-argument`, and the
         report, also hide header values. godog's console output does not: it prints each
         step as written.
+    *   Only a header step written as defined shows its name. Any other step text that
+        contains both `request` and `header` is cut after the word `header`, or at a double
+        quote ahead of it, and ends in `<redacted>`, because a mistyped step can hold the
+        value anywhere. This also shortens some messages about steps that hold no secret.
 *   **Lazy fetch (#69).** `chainCEL` returns a struct that embeds `ChainCEL`, because of
     the `ireturn` linter. `the run satisfies` asks `NeedsTrace` only inside a chain.
 *   **Pre-check (#70).**
     *   `legacy-step-on-base-url` covers every existing drive step. In a chain scenario such
         a step is `chain-mixed-steps` only.
     *   `drive-after-trace` needs a request before the assertion.
+    *   No finding class covers a path without a leading `/`, a declared status below 100, or
+        poll durations out of range. `mentat validate` passes them, and only a run finds them.
     *   A chain finding replaces the `no-run` or `unknown-target` finding of the same line.
 *   **Saved values (#71, #72).**
     *   `CompileValue` accepts any result type; the selection rule limits it.
