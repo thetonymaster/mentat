@@ -256,3 +256,152 @@ func TestCELNeedsTrace(t *testing.T) {
 		})
 	}
 }
+
+// capturer is the part of the cel comparator that the chain steps save values with.
+type capturer interface {
+	CompileCapture(expr string) error
+	Capture(expr string, out core.Output) (string, error)
+}
+
+func newCapturer(t *testing.T) capturer {
+	t.Helper()
+	c, ok := NewCEL(nil).(capturer)
+	if !ok {
+		t.Fatal("the cel comparator cannot capture")
+	}
+	return c
+}
+
+// TestCELCompileCapture: Capture refuses the same expressions, with the same error, so a
+// caller that skipped the check cannot save a computed value.
+func TestCELCompileCapture(t *testing.T) {
+	t.Parallel()
+	const notSelection = "capture must be a selection such as body.items[0].id"
+	tests := []struct {
+		name    string
+		expr    string
+		wantErr string // prefix; empty means the expression is accepted
+	}{
+		{name: "field", expr: `body.id`},
+		{name: "index", expr: `body.items[0].id`},
+		{name: "quoted key", expr: `body["order-id"]`},
+		{name: "whole body", expr: `body`},
+		{name: "status", expr: `status`},
+		{name: "exit code", expr: `exitCode`},
+		{name: "answer", expr: `answer`},
+		{name: "body text", expr: `bodyText`},
+		{name: "tokens", expr: `tokens`, wantErr: `references trace variable "tokens"`},
+		{name: "element of a trace list", expr: `services[0]`, wantErr: `references trace variable "services"`},
+		{name: "trace variable in an index", expr: `body.items[errors]`, wantErr: `references trace variable "errors"`},
+		{name: "arithmetic", expr: `body.n * 2.0`, wantErr: notSelection},
+		{name: "conversion", expr: `int(double(body.n))`, wantErr: notSelection},
+		{name: "comparison", expr: `status == 201`, wantErr: notSelection},
+		{name: "literal", expr: `"x"`, wantErr: notSelection},
+		{name: "list literal", expr: `[1, 2]`, wantErr: notSelection},
+		{name: "syntax error", expr: `body.`, wantErr: `cel: compiling "body."`},
+		{name: "unknown variable", expr: `headers.id`, wantErr: `cel: compiling "headers.id"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCapturer(t)
+			for range 2 { // the second call must not find a refused expression in a cache
+				err := c.CompileCapture(tt.expr)
+				if tt.wantErr == "" {
+					if err != nil {
+						t.Fatalf("CompileCapture(%q): %v", tt.expr, err)
+					}
+					continue
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tt.wantErr) {
+					t.Fatalf("CompileCapture error = %v, want prefix %q", err, tt.wantErr)
+				}
+				got, cerr := c.Capture(tt.expr, core.Output{Body: []byte(`{"n":1,"items":[1]}`)})
+				if cerr == nil || cerr.Error() != err.Error() || got != "" {
+					t.Errorf("Capture = %q, %v; want the error %q", got, cerr, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCELCapture(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		expr    string // empty means body.n
+		body    string
+		want    string
+		wantErr string // fragment; empty means a value is captured
+	}{
+		{name: "string", body: `{"n":"abc"}`, want: "abc"},
+		{name: "empty string", body: `{"n":""}`},
+		{name: "string with JSON syntax", body: `{"n":"a\"b\\\u0041\n"}`, want: "a\"b\\A\n"},
+		{name: "true", body: `{"n":true}`, want: "true"},
+		{name: "false", body: `{"n":false}`, want: "false"},
+		{name: "integer", body: `{"n":42}`, want: "42"},
+		{name: "negative integer", body: `{"n":-42}`, want: "-42"},
+		{name: "integer with a fraction part", body: `{"n":42.0}`, want: "42"},
+		{name: "integer with an exponent", body: `{"n":1e2}`, want: "100"},
+		{name: "integer that a double rounds", body: `{"n":9007199254740993}`, want: "9007199254740993"},
+		{name: "the same with a fraction part", body: `{"n":9007199254740993.0}`, want: "9007199254740993"},
+		{name: "largest integer", body: `{"n":9223372036854775807}`, want: "9223372036854775807"},
+		{name: "smallest integer", body: `{"n":-9223372036854775808}`, want: "-9223372036854775808"},
+		{name: "integer beyond int64", body: `{"n":9223372036854775808}`, wantErr: "is not an integer that fits in 64 bits"},
+		{name: "fraction", body: `{"n":1.5}`, wantErr: "is not an integer that fits in 64 bits"},
+		{name: "fraction that a double rounds away", body: `{"n":1.0000000000000001}`, wantErr: "is not an integer that fits in 64 bits"},
+		{name: "number beyond a double", body: `{"n":1e400}`, wantErr: "1e400"},
+		{name: "number that cannot be saved, next to the value", body: `{"n":7,"price":1.5}`, want: "7"},
+		{name: "null", body: `{"n":null}`, wantErr: "is null"},
+		{name: "list", body: `{"n":[1,2]}`, wantErr: "is a list"},
+		{name: "map", body: `{"n":{"a":1}}`, wantErr: "is a map"},
+		{name: "whole body", expr: `body`, body: `{"n":1}`, wantErr: "is a map"},
+		{name: "missing key", body: `{"m":1}`, wantErr: `cel: evaluating "body.n": no such key: n`},
+		{name: "integer inside a list", expr: `body.items[1].id`, body: `{"items":[{"id":1},{"id":9007199254740993}]}`, want: "9007199254740993"},
+		{name: "index out of range", expr: `body.items[1]`, body: `{"items":[1]}`, wantErr: `cel: evaluating "body.items[1]"`},
+		{name: "quoted key", expr: `body["order-id"]`, body: `{"order-id":"o1"}`, want: "o1"},
+		{name: "body that is a scalar", expr: `body`, body: `7`, want: "7"},
+		{name: "body that is not JSON", body: `<html>`, wantErr: "cel: response body is not valid JSON"},
+		{name: "text after the JSON", body: `{"n":1} {"n":2}`, wantErr: "cel: response body is not valid JSON"},
+		{name: "empty body", body: " \n", wantErr: "cel: response body is empty"},
+		{name: "body that is not JSON is not read", expr: `status`, body: `<html>`, want: "201"},
+		{name: "body text", expr: `bodyText`, body: `<html>`, want: "<html>"},
+		{name: "answer", expr: `answer`, want: "the answer"},
+		{name: "exit code", expr: `exitCode`, want: "3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			expr := tt.expr
+			if expr == "" {
+				expr = `body.n`
+			}
+			got, err := newCapturer(t).Capture(expr, core.Output{Status: 201, ExitCode: 3, Answer: "the answer", Body: []byte(tt.body)})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || got != "" {
+					t.Errorf("Capture = %q, %v; want an error containing %q", got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("Capture = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestCELCaptureKeepsItsOwnPrograms: a capture and `the run satisfies` may use the same
+// text, and each keeps its own rules about it.
+func TestCELCaptureKeepsItsOwnPrograms(t *testing.T) {
+	t.Parallel()
+	const expr = `body.ok`
+	out := core.Output{Body: []byte(`{"ok":true}`)}
+	c := NewCEL(nil)
+	if got, err := c.(capturer).Capture(expr, out); err != nil || got != "true" {
+		t.Fatalf("Capture = %q, %v; want true", got, err)
+	}
+	const wantErr = `cel: expression "body.ok" must evaluate to bool`
+	if _, err := c.Compare(context.Background(), core.Evidence{Output: out}, CELExpectation{Expr: expr}); err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("Compare error = %v, want one containing %q", err, wantErr)
+	}
+}

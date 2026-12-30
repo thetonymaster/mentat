@@ -3,8 +3,12 @@ package comparator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -22,6 +26,9 @@ type celComparator struct {
 	pricing  core.Pricing
 	mu       sync.RWMutex
 	programs map[string]*celengine.Program
+	// captures holds the accepted capture expressions. They have rules of their own, so
+	// they never share an entry with programs.
+	captures map[string]*celengine.ValueProgram
 }
 
 // NewCEL returns the standalone, trace-aware CEL comparator (Name() == "cel").
@@ -32,7 +39,10 @@ func NewCEL(pricing core.Pricing) core.Comparator {
 	if err != nil {
 		panic(fmt.Sprintf("cel: static schema failed to build: %v", err))
 	}
-	return &celComparator{engine: engine, pricing: pricing, programs: map[string]*celengine.Program{}}
+	return &celComparator{
+		engine: engine, pricing: pricing,
+		programs: map[string]*celengine.Program{}, captures: map[string]*celengine.ValueProgram{},
+	}
 }
 
 func (c *celComparator) Name() string { return "cel" }
@@ -83,6 +93,74 @@ func (c *celComparator) NeedsTrace(expr string) (bool, error) {
 	return slices.ContainsFunc(prg.References(), func(name string) bool { return traceVars[name] }), nil
 }
 
+// CompileCapture checks an expression that a chain step saves a value with. It must pick a
+// value out of the response: a computed value could lose digits on the way.
+func (c *celComparator) CompileCapture(expr string) error {
+	_, err := c.capture(expr)
+	return err
+}
+
+func (c *celComparator) capture(expr string) (*celengine.ValueProgram, error) {
+	c.mu.RLock()
+	prg, ok := c.captures[expr]
+	c.mu.RUnlock()
+	if ok {
+		return prg, nil
+	}
+	prg, err := c.engine.CompileValue(expr)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range prg.References() {
+		if traceVars[name] {
+			return nil, fmt.Errorf("references trace variable %q", name)
+		}
+	}
+	if !prg.IsSelection() {
+		return nil, errors.New("capture must be a selection such as body.items[0].id")
+	}
+	c.mu.Lock()
+	c.captures[expr] = prg
+	c.mu.Unlock()
+	return prg, nil
+}
+
+// Capture evaluates expr over a response and returns the value as text, exactly as the
+// response has it. A value that text cannot stand for is an error.
+func (c *celComparator) Capture(expr string, out core.Output) (string, error) {
+	prg, err := c.capture(expr)
+	if err != nil {
+		return "", err
+	}
+	vars, err := bindVars(prg.References(), core.Evidence{Output: out}, c.pricing, parseBodyExact)
+	if err != nil {
+		return "", err
+	}
+	v, err := prg.Eval(vars)
+	if err != nil {
+		return "", err
+	}
+	switch v := v.(type) {
+	case string:
+		return v, nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
+	case bool:
+		return strconv.FormatBool(v), nil
+	case float64:
+		// parseBodyExact leaves a double only where the number is not an exact int64.
+		return "", fmt.Errorf("the value (about %v) is not an integer that fits in 64 bits, so it may have lost digits", v)
+	case []any:
+		return "", errors.New("the value is a list; select one of its elements")
+	case map[string]any:
+		return "", errors.New("the value is a map; select one of its fields")
+	case nil:
+		return "", errors.New("the value is null")
+	default:
+		return "", fmt.Errorf("the value has type %T; only a string, an integer or a boolean can be saved", v)
+	}
+}
+
 // Compare binds only the schema variables the expression references (§6),
 // evaluates the program, and on a false result reports the expression plus a
 // snapshot of the referenced bound values (§9).
@@ -96,7 +174,7 @@ func (c *celComparator) Compare(_ context.Context, ev core.Evidence, e core.Expe
 		return core.Verdict{}, err
 	}
 	refs := prg.References()
-	vars, err := bindVars(refs, ev, c.pricing)
+	vars, err := bindVars(refs, ev, c.pricing, parseBody)
 	if err != nil {
 		return core.Verdict{}, err
 	}
@@ -122,8 +200,8 @@ var traceVars = map[string]bool{
 
 // bindVars binds ONLY the referenced variables, so a variable an expression does
 // not mention is never computed. That covers the whole schema: the trace aggregates
-// via traceVars above, and body JSON via parseBody below.
-func bindVars(refs []string, ev core.Evidence, pricing core.Pricing) (map[string]any, error) {
+// via traceVars above, and body JSON via parse.
+func bindVars(refs []string, ev core.Evidence, pricing core.Pricing, parse func([]byte) (any, error)) (map[string]any, error) {
 	for _, name := range refs {
 		if traceVars[name] && ev.Trace == nil {
 			return nil, fmt.Errorf("cel: binding %q: evidence has no trace", name)
@@ -169,7 +247,7 @@ func bindVars(refs []string, ev core.Evidence, pricing core.Pricing) (map[string
 			}
 			vars[name] = seq
 		case celengine.VarBody:
-			v, err := parseBody(ev.Output.Body)
+			v, err := parse(ev.Output.Body)
 			if err != nil {
 				return nil, err
 			}
@@ -196,6 +274,55 @@ func parseBody(body []byte) (any, error) {
 	var v any
 	if err := json.Unmarshal(body, &v); err != nil {
 		return nil, fmt.Errorf("cel: response body is not valid JSON: %w", err)
+	}
+	return v, nil
+}
+
+// parseBodyExact parses body for a capture. Unlike parseBody it keeps every integer exact,
+// and it has no value for an empty body.
+func parseBodyExact(body []byte) (any, error) {
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return nil, errors.New("cel: response body is empty")
+	}
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("cel: response body is not valid JSON: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) { // Decode stops after the first value
+		return nil, errors.New("cel: response body is not valid JSON: it has more text after the first value")
+	}
+	return exactNumbers(v)
+}
+
+// exactNumbers replaces each json.Number in v. One that is exactly an int64 becomes it, in
+// any notation; the rest become the nearest float64.
+func exactNumbers(v any) (any, error) {
+	var err error
+	switch v := v.(type) {
+	case json.Number:
+		// First, because it refuses the exponents that would make the exact form huge.
+		f, err := v.Float64()
+		if err != nil {
+			return nil, fmt.Errorf("cel: response body: number %s: %w", v, err)
+		}
+		if r, ok := new(big.Rat).SetString(v.String()); ok && r.IsInt() && r.Num().IsInt64() {
+			return r.Num().Int64(), nil
+		}
+		return f, nil
+	case map[string]any:
+		for k := range v {
+			if v[k], err = exactNumbers(v[k]); err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i := range v {
+			if v[i], err = exactNumbers(v[i]); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return v, nil
 }
