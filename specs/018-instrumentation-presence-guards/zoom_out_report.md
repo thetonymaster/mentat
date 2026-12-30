@@ -1,5 +1,9 @@
 # Goldfish Review Report — Stage 5 (Initial Zoom Out)
 
+> **Historical report.** It reviews the first 593-line revision, archived as
+> [design_draft.md](design_draft.md), and its line numbers refer to that file.
+> The spec was then numbered 017. The current version is [spec.md](spec.md).
+
 **Target:** `specs/017-instrumentation-presence-guards/spec.md` (lines 1-593)
 **Reviewers:** `egm-zoom-out` x2 (independent instances A and B). **Standard:** `zoom-out-standard.md`
 

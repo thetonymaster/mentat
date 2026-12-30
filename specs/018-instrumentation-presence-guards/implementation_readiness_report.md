@@ -1,5 +1,11 @@
 # Stage 9 re-audit: Implementation Readiness — spec 017
 
+> **Historical report.** It reviews a 2026-12-21 revision, when the spec was
+> numbered 017; its line numbers refer to that revision, which was not
+> committed. The current version is [spec.md](spec.md). R6 no longer applies:
+> `tokenSum` has no span loop now, and the spec checks for usage after
+> `TokensInOut` instead.
+
 *   **Target:** `specs/017-instrumentation-presence-guards/spec.md`, lines 416-690
     (Detailed Implementation Plan).
 *   **Date:** 2026-12-21. Second and final pass (the one-re-audit cap is now used).

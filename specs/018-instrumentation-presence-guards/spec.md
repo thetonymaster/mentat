@@ -130,9 +130,9 @@ Goals).
 *   Detecting partial drift, or guarding raw-selector absence steps (see The
     Problem).
 *   Reading `gen_ai.response.finish_reasons` (see Alternative E).
-*   Token double-counting. `tokenSum` adds usage from every span, so a SUT that
-    reports usage on both `invoke_agent` and its `chat` children is counted
-    twice. This is a separate bug, to be tracked on its own.
+*   Changing how nested token usage is counted. Usage repeated on nested spans
+    already counts once, and nested usage that does not match is an error
+    (`internal/comparator/usage.go`).
 *   Changing existing error messages, including the doubled prefixes they
     already render with (for example `cel: cel: …`).
 

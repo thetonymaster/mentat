@@ -1,5 +1,9 @@
 # Goldfish Review Report: Stage 9, Implementation Readiness
 
+> **Historical report.** It reviews the first 593-line revision, archived as
+> [design_draft.md](design_draft.md), and its line numbers refer to that file.
+> The spec was then numbered 017. The current version is [spec.md](spec.md).
+
 **Target:** `specs/017-instrumentation-presence-guards/spec.md` (`DetailedRange 367-593`; lines 1-366 read for context only)
 **Reviewers:** `egm-implementation-readiness`, `egm-codebase-details` (implementation-readiness-standard); `egm-style` (its default technical-writing standard)
 **Mode:** REVIEW. Each reviewer ran once.

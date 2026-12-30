@@ -1,5 +1,9 @@
 # Goldfish Review Report — Stage 7 (Critic Review)
 
+> **Historical report.** It reviews the first 593-line revision, archived as
+> [design_draft.md](design_draft.md), and its line numbers refer to that file.
+> The spec was then numbered 017. The current version is [spec.md](spec.md).
+
 **Target:** `specs/017-instrumentation-presence-guards/spec.md` (lines 1-366; Detailed Implementation Plan 367-593 read for context only)
 **Reviewers:** `egm-design` (feature-spec-standard), `egm-structural` (feature-spec-standard), `egm-style` (default technical-writing standard)
 **Totals after dedup:** 0 Blocker, 13 Major, 24 Nit

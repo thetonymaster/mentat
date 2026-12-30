@@ -1,5 +1,9 @@
 # Consolidated review: spec 017, instrumentation presence guards
 
+> **Historical report.** It reviews the first 593-line revision, archived as
+> [design_draft.md](design_draft.md), and its line numbers refer to that file.
+> The spec was then numbered 017. The current version is [spec.md](spec.md).
+
 **Target:** `specs/017-instrumentation-presence-guards/spec.md` (593 lines).
 FeatureRange is lines 1-366. DetailedRange is lines 367-593.
 
