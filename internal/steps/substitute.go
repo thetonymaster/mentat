@@ -98,15 +98,16 @@ func escapeInPath(name, value string, inQuery bool) (string, error) {
 	return url.PathEscape(value), nil
 }
 
-// checkSegments refuses a finished path in which a placeholder helped to make a dot segment.
-// Values cannot add a "/" or a "?", so the segments of both texts line up.
+// checkSegments refuses a finished path in which a placeholder helped to make an empty
+// segment or a dot segment: DELETE /things/{{id}} must not become DELETE /things/. Values
+// cannot add a "/" or a "?", so the segments of both texts line up.
 func checkSegments(template, finished string) error {
 	template, _, _ = strings.Cut(template, "?")
 	finished, _, _ = strings.Cut(finished, "?")
 	before := strings.Split(template, "/")
 	for i, seg := range strings.Split(finished, "/") {
 		plain := strings.ReplaceAll(strings.ToLower(seg), "%2e", ".")
-		if seg != before[i] && (plain == "." || plain == "..") {
+		if seg != before[i] && (plain == "" || plain == "." || plain == "..") {
 			return fmt.Errorf("path part: the segment %q becomes %q, which a server may resolve to another path", before[i], seg)
 		}
 	}

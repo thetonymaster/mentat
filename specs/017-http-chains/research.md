@@ -594,8 +594,9 @@ Choices the spec leaves open:
 - A malformed placeholder is quoted up to 40 characters after its braces, on one line. In a
   header value only the `{{` is quoted, at run time and in findings, because the text after it
   may be a secret.
-- An empty value is accepted in a path, a query, a header and a JSON string, so
-  `/things/{{id}}` with an empty `id` sends `/things/`.
+- An empty value is accepted in a query, a header and a JSON string, and in a path segment
+  that has other text. ~~`/things/{{id}}` with an empty `id` sends `/things/`.~~ Changed in
+  #72: a segment that ends up empty is an error.
 - `I save` before any response fails at run time with `no response yet; use an "I send" step
   first`. `mentat validate` reports it as `no-run`. An `I save` whose expression is refused
   still defines its name, so its uses are not `undefined-var` as well. After a step that no
@@ -612,3 +613,22 @@ Choices that differ from the spec's text:
   The selection and trace-variable rules leave only `dyn` and scalar types.
 - `Capture` has no case for `uint`. No output variable has that type, and `parseBodyExact`
   never makes one. Such a value would be an error.
+
+## Ticket #72: poll until a response meets a condition
+
+Mutation proofs, done as for #67. `(d)` and `(g)` are guards of the spec's item 20 table.
+
+- accept a path segment that a placeholder left empty
+  - VERIFY: Ran `TestSubstitute/empty_segment` — Result: FAIL (substitute_test.go:87: substitute("path", "/things/{{empty}}") = "/things/", ""; want "", "path part: the segment \"{{empty}}\" becomes \"\", which a server may resolve to anothe)
+  - VERIFY: Ran `TestSubstitute/empty_segment` after the revert — Result: PASS
+- the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/an_empty_value` — Result: FAIL (chain_meta_test.go:306: Pass = false, reasons = "call #2: DELETE http://127.0.0.1:PORT/things/ returned 404, expected 2xx; declare it with \"the next response has status 404\""; want )
+  - VERIFY: Ran `TestChainMeta/an_empty_value` after the revert — Result: PASS
+
+Choices that differ from the spec's text:
+
+- A finished path segment before `?` that is empty because of a placeholder is an error, like
+  `.` and `..`: `path part: the segment "{{id}}" becomes "", which a server may resolve to
+  another path`. With an empty `id`, `DELETE /things/{{id}}` would otherwise reach the route
+  of the whole collection. The orchestrator decided this after #71. An empty segment that the
+  author wrote, as in `/a//b`, is still sent.

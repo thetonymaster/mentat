@@ -33,6 +33,13 @@ func TestSubstitute(t *testing.T) {
 		{name: "dot segment from a literal and an empty value", part: "path", text: "/a/..{{empty}}/b", wantErr: `path part: the segment "..{{empty}}" becomes "..", which a server may resolve to another path`},
 		{name: "encoded dot segment", part: "path", text: "/a/%2E%2e{{empty}}", wantErr: `path part: the segment "%2E%2e{{empty}}" becomes "%2E%2e", which a server may resolve to another path`},
 		{name: "dot segment before the query", part: "path", text: "/a/.{{empty}}?b=1", wantErr: `path part: the segment ".{{empty}}" becomes ".", which a server may resolve to another path`},
+		{name: "empty segment", part: "path", text: "/things/{{empty}}", wantErr: `path part: the segment "{{empty}}" becomes "", which a server may resolve to another path`},
+		{name: "empty segment from two values", part: "path", text: "/a/{{empty}}{{empty}}/b?c=1", wantErr: `path part: the segment "{{empty}}{{empty}}" becomes "", which a server may resolve to another path`},
+		{name: "empty value in a segment with other text", part: "path", text: "/things/v{{empty}}", want: "/things/v"},
+		{name: "empty segment without a placeholder", part: "path", text: "/a//{{id}}/", want: "/a//7/"},
+		{name: "empty value in a query", part: "path", text: "/a?b={{empty}}", want: "/a?b="},
+		{name: "empty value in a header", part: "header", text: "{{empty}}", want: ""},
+		{name: "empty value in a body string", part: "body", text: `{"a":"{{empty}}"}`, want: `{"a":""}`},
 		{name: "dot segment without a placeholder", part: "path", text: "/a/../{{id}}", want: "/a/../7"},
 		{name: "dots in a query", part: "path", text: "/a?b={{dots}}/{{dot}}", want: "/a?b=../."},
 

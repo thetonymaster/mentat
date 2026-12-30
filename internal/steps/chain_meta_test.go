@@ -274,6 +274,12 @@ func TestChainMeta(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
+			name:         "an empty value that would change the route",
+			steps:        []string{post, `And I save "id" from bodyText`, `When I send DELETE "/things/{{id}}"`},
+			wantReason:   `call #2: path part: the segment "{{id}}" becomes "", which a server may resolve to another path`,
+			wantRequests: 1,
+		},
+		{
 			name:  "(f) drive after trace",
 			steps: []string{post, `Then no span has status "ERROR"`, get},
 			wantReason: `scenario-init: drive-after-trace: step "I send GET \"/things/7\"": ` +
