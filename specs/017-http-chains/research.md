@@ -161,3 +161,88 @@ Choices that differ from the spec's text:
 Not changed, for #68: Go's HTTP client ignores `Host`, `Content-Length`, `Transfer-Encoding`
 and `Trailer` when they are set as request headers, so a target header of that name is
 already dropped without an error today.
+
+## Ticket #68: headers and the expected status of the next request
+
+Mutation proofs, done as for #67. `(e)` is the guard of the spec's item 20 table.
+
+- Call accepts headers the HTTP client manages
+  - VERIFY: Ran `TestSessionRejectsClientManagedHeaders` — Result: FAIL (session_test.go:374: Call error = <nil>, want "engine: request header \"Transfer-Encoding\" is managed by the HTTP client and cannot be set")
+  - VERIFY: Ran `TestSessionRejectsClientManagedHeaders` after the revert — Result: PASS
+- (e) drop the reserved-header check, L3
+  - VERIFY: Ran `TestChainMeta/\(e\)` — Result: FAIL (chain_meta_test.go:215: Pass = true, reasons = ""; want a failure containing "call #1: POST http://127.0.0.1:PORT/things: engine: request header \"Baggage\" is reserved f)
+  - VERIFY: Ran `TestChainMeta/\(e\)` after the revert — Result: PASS
+- a declared status is not compared exactly
+  - VERIFY: Ran `TestDeclaredStatus/declared_201_receives_200` — Result: FAIL (chain_test.go:377: send 1 error = "", want "call #1: GET http://127.0.0.1:PORT/a returned 200, expected 201")
+  - VERIFY: Ran `TestDeclaredStatus/declared_201_receives_200` after the revert — Result: PASS
+- the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/declared_status_that` — Result: FAIL (chain_meta_test.go:215: Pass = true, reasons = ""; want a failure containing "call #1: GET http://127.0.0.1:PORT/things/7 returned 200, expected 201")
+  - VERIFY: Ran `TestChainMeta/declared_status_that` after the revert — Result: PASS
+- the 2xx rule ignores the declaration
+  - VERIFY: Ran `TestDeclaredStatus/declared_404$` — Result: FAIL (chain_test.go:377: send 1 error = "call #1: GET http://127.0.0.1:PORT/missing returned 404, expected 2xx; declare it with \"the next response has status 404\"", want "")
+  - VERIFY: Ran `TestDeclaredStatus/declared_404$` after the revert — Result: PASS
+- a declared status stays queued
+  - VERIFY: Ran `TestDeclaredStatus/a_send_after|TestAFailedCallUsesUpItsSetup` — Result: FAIL (chain_test.go:440: still queued: status 404, headers map[])
+  - VERIFY: Ran `TestDeclaredStatus/a_send_after|TestAFailedCallUsesUpItsSetup` after the revert — Result: PASS
+- queued headers stay queued
+  - VERIFY: Ran `TestQueuedHeadersShapeTheNextSendOnly|TestAFailedCallUsesUpItsSetup` — Result: FAIL (chain_test.go:440: still queued: status 0, headers map[X-A:a])
+  - VERIFY: Ran `TestQueuedHeadersShapeTheNextSendOnly|TestAFailedCallUsesUpItsSetup` after the revert — Result: PASS
+- status 000 is accepted
+  - VERIFY: Ran `TestDeclaredStatusMustBeAStatus` — Result: FAIL (chain_test.go:390: error = <nil>, want "the next response has status 000: expected a status from 100 to 999")
+  - VERIFY: Ran `TestDeclaredStatusMustBeAStatus` after the revert — Result: PASS
+- queued header names keep their case
+  - VERIFY: Ran `TestQueuedHeadersShapeTheNextSendOnly|TestHeaderValuesNeverAppearInErrors/LF` — Result: FAIL (chain_test.go:490: error = call #1: header "x-key": value contains a line break, want "call #1: header \"X-Key\": value contains a line break")
+  - VERIFY: Ran `TestQueuedHeadersShapeTheNextSendOnly|TestHeaderValuesNeverAppearInErrors/LF` after the revert — Result: PASS
+- a line break in a value is left to the transport
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(LF|CR)` — Result: FAIL (chain_test.go:490: error = call #1: GET http://127.0.0.1:PORT/a: engine: call GET http://127.0.0.1:PORT/a: http: GET http://127.0.0.1:PORT/a for run "r": Get "http://127.)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(LF|CR)` after the revert — Result: PASS
+- a placeholder in a header value is sent
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(placeholder|unclosed)` — Result: FAIL (chain_test.go:490: error = <nil>, want "call #1: header \"X-Key\": {{name}} placeholders are not supported yet")
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(placeholder|unclosed)` after the revert — Result: PASS
+- unbound-step quotes the value
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/stray` — Result: FAIL (chain_test.go:541: findings = [{File:TMP/f.feature)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/stray` after the revert — Result: PASS
+- ambiguous-step quotes the value
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/contributed` — Result: FAIL (chain_test.go:541: findings = [{File:TMP/f.feat)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/contributed` after the revert — Result: PASS
+- step-argument quotes the value
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/surplus` — Result: FAIL (chain_test.go:541: findings = [{File:TMP/f.feature Line:3)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/surplus` after the revert — Result: PASS
+- the report quotes the runner's error unchanged
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/(stray|contributed)` — Result: FAIL (chain_test.go:544: Pass = false, reasons = ["ambiguous step definition, step text: the next request has header \"Authorization\" set to \"ambiguous s3cret\"\n    matches:)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/(stray|contributed)` after the revert — Result: PASS
+- a setup row forgets effectSetup
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` — Result: FAIL (norun_test.go:341: declared effect 0, but the handler's observed effect is 1 (0 assert, 1 setup, 2 drive))
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` after the revert — Result: PASS
+
+`Intersects` on the new patterns, through `TestBuiltinStepPatternsAreDecidedDisjoint`: 946
+pairs over 44 patterns decided, 85 of them with a new pattern, none intersecting and none
+refused.
+
+Restored from the #67 list: the status error now ends with
+`; declare it with "the next response has status 404"`, and both send summaries say "unless
+declared".
+
+Choices that differ from the spec's text:
+
+- `Session.Call` refuses the request headers `Host`, `Content-Length`, `Transfer-Encoding`
+  and `Trailer`: `engine: request header "Host" is managed by the HTTP client and cannot be
+  set`. Go's HTTP client drops them without an error, so the step would have had no effect.
+  Target headers of these names are still dropped as before.
+- The same rule refuses `Connection` and `Upgrade`, because their values can reach an error.
+  Over HTTP/2, which the client negotiates with an https target, a probe on Go 1.27.5 got
+  `http2: invalid Upgrade request header: ["s3cret"]`, and the same for `Connection`.
+  `Keep-Alive` and `Proxy-Connection` are dropped without an error over HTTP/2 only; they are
+  still accepted.
+- A `{{` in a header value fails with `call #k: header "X-Key": {{name}} placeholders are not
+  supported yet`. It does not quote the placeholder, because an unclosed one runs to the end
+  of the value.
+- `the next response has status 000` is an error. The pattern accepts it, and 0 means that
+  nothing was declared.
+- Three static findings (`unbound-step`, `ambiguous-step`, `step-argument`) and the reasons
+  in the report quote step text, so they quoted the value of a header step that did not bind.
+  They now show `"<redacted>"`, in the form §5 gives for the chain findings. The step
+  runner's own console output still prints every step as written, header values included.
+
+Go's own error for an invalid header value names the header only
+(`net/http: invalid header field value for "X-Key"`); a test pins this.
