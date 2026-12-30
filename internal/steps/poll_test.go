@@ -453,9 +453,11 @@ func TestADeadlineErrorIsNotAlwaysThePolls(t *testing.T) {
 	tests := []struct {
 		name              string
 		scenario, attempt time.Duration
+		budget            string // run budget, spent when the check is made; empty means 5m
 		err               error
 		want              bool
 	}{
+		{name: "the run budget is spent", scenario: time.Hour, attempt: time.Minute, budget: "1ns", err: timeout, want: true},
 		{name: "the attempt has time left", scenario: time.Hour, attempt: time.Minute, err: timeout},
 		{name: "the attempt is over", scenario: time.Hour, attempt: -1, err: timeout, want: true},
 		{name: "the scenario is over too", scenario: -1, attempt: -1, err: timeout},
@@ -465,7 +467,7 @@ func TestADeadlineErrorIsNotAlwaysThePolls(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			w := worldOn(t, "http://127.0.0.1:1", nil, 0, nil, nil)
+			w := worldOn(t, "http://127.0.0.1:1", func(tg *config.Target) { tg.RunTimeout = tt.budget }, 0, nil, nil)
 			if err := w.beginChain(); err != nil {
 				t.Fatalf("beginChain: %v", err)
 			}
