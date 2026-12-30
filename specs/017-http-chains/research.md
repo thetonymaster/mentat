@@ -312,3 +312,135 @@ This ticket adds no step pattern, so there is no new `Intersects` result.
   struct satisfies `ChainCEL`, so callers are as the spec describes.
 - `TestEveryAssertionInAChainFetchesTheTraceOnce`, named in the #67 log, is now
   `TestEveryAssertionInAChainFetchesTheTraceIffDeclared`.
+
+## Ticket #70: chain mistakes are found before any request
+
+Mutation proofs, logged as for #67. `(f)` is the guard of the spec's item 20 table.
+
+- (f) drop the drive-after-trace rule, L3
+  - VERIFY: Ran `TestChainMeta/\(f\)` — Result: FAIL (chain_meta_test.go:249: Pass = false, reasons = "call #2: GET http://127.0.0.1:PORT/things/7: engine: session already resolved"; want a failure containing "scenario-init:)
+  - VERIFY: Ran `TestChainMeta/\(f\)` after the revert — Result: PASS
+- the same mutation, static
+  - VERIFY: Ran `TestChainFindings/sends_after_a_trace_assertion` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/sends_after_a_trace_assertion` after the revert — Result: PASS
+- a run skips the chain check
+  - VERIFY: Ran `TestChainMistakesStopTheRunFirst` — Result: FAIL (chain_check_test.go:398: Pass = false, reasons = "engine: target \"api\" uses http.base_url; use \"I send METHOD \\\"/path\\\"\" instead"; want a failure with "before sce)
+  - VERIFY: Ran `TestChainMistakesStopTheRunFirst` after the revert — Result: PASS
+- the validator skips the chain check
+  - VERIFY: Ran `TestValidateCollectsAllFindings` — Result: FAIL (validate_test.go:143: missing finding class "drive-after-trace" in output: TMP
+  - VERIFY: Ran `TestValidateCollectsAllFindings` after the revert — Result: PASS
+- drop chain-target: no target step
+  - VERIFY: Ran `TestChainFindings/no_target$` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/no_target$` after the revert — Result: PASS
+- drop chain-target: more than one
+  - VERIFY: Ran `TestChainFindings/more_than_one_target` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/more_than_one_target` after the revert — Result: PASS
+- drop chain-target: not configured
+  - VERIFY: Ran `TestChainFindings/unknown_target` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/unknown_target` after the revert — Result: PASS
+- drop chain-target: adapter
+  - VERIFY: Ran `TestChainFindings/shell_target` — Result: FAIL (chain_check_test.go:263: findings: 4 chain-target: step "the service target \"bot\"": target "bot" has no http.base_url)
+  - VERIFY: Ran `TestChainFindings/shell_target` after the revert — Result: PASS
+- drop chain-target: base_url
+  - VERIFY: Ran `TestChainFindings/target_without_base_url` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/target_without_base_url` after the revert — Result: PASS
+- drop chain-target: strict
+  - VERIFY: Ran `TestChainFindings/strict_target` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/strict_target` after the revert — Result: PASS
+- check the target without a config
+  - VERIFY: Ran `TestChainFindings/unusable_target_without_config` — Result: FAIL (chain_check_test.go:263: findings: 4 chain-target: step "the service target \"bot\"": target "bot" is not configured)
+  - VERIFY: Ran `TestChainFindings/unusable_target_without_config` after the revert — Result: PASS
+- the same mutation, at the validator
+  - VERIFY: Ran `TestValidateChecksChainTargetsAgainstTheConfig/config_does_not_load` — Result: FAIL (validate_test.go:977: want no "[chain-target]" in: TMP/chains.feature:3: [chain-target] chain-target: step "the service target \"web\"": target "web" is not configured)
+  - VERIFY: Ran `TestValidateChecksChainTargetsAgainstTheConfig/config_does_not_load` after the revert — Result: PASS
+- drop legacy-step-on-base-url
+  - VERIFY: Ran `TestChainFindings/existing_steps_on_a_base_url_target` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/existing_steps_on_a_base_url_target` after the revert — Result: PASS
+- drop chain-mixed-steps
+  - VERIFY: Ran `TestChainFindings/existing_steps_in_a_chain` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/existing_steps_in_a_chain` after the revert — Result: PASS
+- drop chain-runs
+  - VERIFY: Ran `TestChainFindings/several_runs` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/several_runs` after the revert — Result: PASS
+- drop trace-without-traced-call
+  - VERIFY: Ran `TestChainFindings/trace_assertion_before_the_first_send` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/trace_assertion_before_the_first_send` after the revert — Result: PASS
+- an unbound step counts as no send
+  - VERIFY: Ran `TestChainFindings/an_unbound_step_may_be_the_send` — Result: FAIL (chain_check_test.go:263: findings: 7 trace-without-traced-call: step "no span has status \"ERROR\"": reads the trace, but no earlier "I send" step made a traced call)
+  - VERIFY: Ran `TestChainFindings/an_unbound_step_may_be_the_send` after the revert — Result: PASS
+- drop unused-request-setup
+  - VERIFY: Ran `TestChainFindings/setup_steps_without_a_send` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/setup_steps_without_a_send` after the revert — Result: PASS
+- an assertion may stand between a setup step and its send
+  - VERIFY: Ran `TestChainFindings/setup_step_before_an_assertion` — Result: FAIL (chain_check_test.go:263: no findings; want the one of the rule)
+  - VERIFY: Ran `TestChainFindings/setup_step_before_an_assertion` after the revert — Result: PASS
+- outputOnly is ignored
+  - VERIFY: Ran `TestChainFindings/valid_chain$` — Result: FAIL (chain_check_test.go:263: findings: 10 drive-after-trace: step "I send POST \"/b\" with body:": sends a request after step "the response status is 200" read the trace)
+  - VERIFY: Ran `TestChainFindings/valid_chain$` after the revert — Result: PASS
+- the run satisfies always reads the trace
+  - VERIFY: Ran `TestChainFindings/send_after_expressions_that_read_the_response` — Result: FAIL (chain_check_test.go:263: findings: 11 drive-after-trace: step "I send GET \"/a\"": sends a request after step "the run satisfies \"status == 200\"" read the trace)
+  - VERIFY: Ran `TestChainFindings/send_after_expressions_that_read_the_response` after the revert — Result: PASS
+- an expression that does not compile reads the trace
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/expression_that_does_not_compile` — Result: FAIL (chain_check_test.go:356: findings = ["6 bad-cel" "7 drive-after-trace"], want ["6 bad-cel"])
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/expression_that_does_not_compile` after the revert — Result: PASS
+- findings quote the header value
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/setup_step` — Result: FAIL (chain_test.go:729: findings = [{File:TMP/f.feature Line:3 Class:chain-target Message:chain-target: step "the next request has header \"Authorization\" set to \"s3cret\"":)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInFindings/setup_step` after the revert — Result: PASS
+- no-run is reported next to trace-without-traced-call
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/trace_assertion` — Result: FAIL (chain_check_test.go:356: findings = ["5 no-run" "5 trace-without-traced-call"], want ["5 trace-without-traced-call"])
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/trace_assertion` after the revert — Result: PASS
+- unknown-target is reported next to chain-target
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/unknown_target` — Result: FAIL (chain_check_test.go:356: findings = ["4 chain-target" "4 unknown-target"], want ["4 chain-target"])
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/unknown_target` after the revert — Result: PASS
+- the validator passes the targets when they are unknown
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/without_config` — Result: FAIL (chain_check_test.go:356: findings = ["5 legacy-step-on-base-url"], want [])
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/without_config` after the revert — Result: PASS
+- the validator drops the chain-precheck finding
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/engine_without` — Result: FAIL (chain_check_test.go:356: findings = ["8 no-run"], want ["0 chain-precheck" "8 no-run"])
+  - VERIFY: Ran `TestSuiteCheckReportsChainMistakesOnce/engine_without` after the revert — Result: PASS
+- a run ignores a missing cel comparator
+  - VERIFY: Ran `TestPrecheckChainNeedsTheCELComparator` — Result: FAIL (chain_check_test.go:414: error = <nil>, want "scenario-init: chain pre-check: cel comparator does not implement ChainCEL")
+  - VERIFY: Ran `TestPrecheckChainNeedsTheCELComparator` after the revert — Result: PASS
+- mentat.Validate passes no target modes
+  - VERIFY: Ran `TestValidateChecksHTTPChains` — Result: FAIL (custom_phrase_facade_test.go:1319: findings = [{File:TMP/chains.feature Line:6 Class:drive-after-trace Message:drive-after-trace: step "I send GET \"/b\"": sends a reques)
+  - VERIFY: Ran `TestValidateChecksHTTPChains` after the revert — Result: PASS
+- a send after the trace is accepted at run time
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/send_after_the_trace` — Result: FAIL (chain_test.go:182: failure = "", want "call #2: POST http://127.0.0.1:PORT/things: engine: session already resolved" chain_test.go:185: the system under test received 2 r)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/send_after_the_trace` after the revert — Result: PASS
+- `mentat validate` passes no target modes
+  - VERIFY: Ran `TestValidateChecksChainTargetsAgainstTheConfig/config_loads` — Result: FAIL (validate_test.go:972: want ":3: [chain-target] chain-target: step \"the service target \\\"web\\\"\": target \"web\" has no http.base_url" in: TMP/chains.feature:6: [driv)
+  - VERIFY: Ran `TestValidateChecksChainTargetsAgainstTheConfig/config_loads` after the revert — Result: PASS
+
+This ticket adds no step pattern, so there is no new `Intersects` result. The e2e lane
+passed with the shared harness, and no golden or generated file changed.
+
+- The rules that need the config are `legacy-step-on-base-url` and every `chain-target`
+  reason except "no target step" and "more than one target step". `undefined-var`, `bad-placeholder`,
+  `status-on-poll` and the capture and poll half of `bad-cel` arrive with #71 and #72.
+- What a step does comes from its `stepDefs` row (`group`, `effect`, `outputOnly`), and from
+  `NeedsTrace` for `the run satisfies`. A contributed phrase has no row and reads the trace.
+- A step that no definition matches, or several, may be the target step or the send that a
+  rule misses, so no rule concludes that something is absent after one. An expression that
+  does not compile, or a `the run satisfies:` without its docstring, counts as not reading
+  the trace, because other checks report it.
+- One mistake gives one finding in `mentat validate`. On the same line,
+  `trace-without-traced-call` replaces `no-run`, and `chain-target ... is not configured`
+  replaces `unknown-target`. The chain finding is the one kept because a run gives the same
+  message. A malformed `@runs` tag is `bad-runs-tag` only.
+- With several target steps, or a late one, `chain-target` does not check the target against
+  the config, because which one the chain means is not known.
+
+Choices that differ from the spec's text:
+
+- `legacy-step-on-base-url` covers every existing drive step, not only the two body steps. A
+  run refuses `I run scenario` and the prompt step on a `base_url` target with that same
+  message, so `mentat validate` would otherwise pass a scenario that cannot run.
+- In a chain scenario an existing drive step is `chain-mixed-steps` only, even on a
+  `base_url` target. Both classes would name the same step for the same mistake.
+- `drive-after-trace` needs a request before the assertion. With none, the assertion read
+  nothing and is `trace-without-traced-call`, so the send after it is not a second mistake.
+
+The run-time refusals of #67 stay. A run now stops before it reaches most of them, so
+`TestChainIsRefusedAtRunTime` runs its scenarios without the checks made before the first
+step (`runUnchecked`), and gained the "session already resolved" case that was in
+`TestChainMeta`.
