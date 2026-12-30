@@ -120,6 +120,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Changed
 
+- **BREAKING (assertions): token and tool assertions error on an uninstrumented trace (018).**
+  A suite that passed before may now fail.
+
+  **Tool steps.** On a trace where no span carries `gen_ai.operation.name`, no tool call can
+  be seen, so `the tool "x" is never called` and `the tool "x" is called at most N times`
+  counted zero calls and passed. They now error with `tool calls not observable: …`.
+  `the agent calls tools in order:` already failed there, with
+  `expected tool "x" not found in order`; it now fails with the same error as the other two.
+  An instrumented agent that called no tools still passes the first two. Service steps are
+  unaffected, and reports still render traces from non-agent targets.
+
+  The check needs only one gen_ai span, so it does not notice tool spans recorded under
+  another operation name. If a scenario expects at least one tool call, add a positive
+  control: pair `the tool "x" is never called` with
+  `a span matching "gen_ai.operation.name=execute_tool" exists`. Leave it out where calling
+  no tools is a healthy result, because it would fail that run. It catches only the loss of
+  every `execute_tool` span, not one renamed span among correctly named ones.
+
 - **Tokens and cost repeated on nested spans are counted once.** Mentat added
   `gen_ai.usage.*` over every span, so instrumentation that puts one call's usage on the
   agent run, the call and the provider request was counted three times. Measured with

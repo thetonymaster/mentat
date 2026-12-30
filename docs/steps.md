@@ -72,7 +72,7 @@ When I send the request with body fixture "bodies/order.json"
 
 #### `^the agent calls tools in order:$`
 
-Asserts the agent invoked the listed tools in the given relative order.
+Asserts the agent invoked the listed tools in the given relative order. Errors if no span carries gen_ai.operation.name.
 
 ```gherkin
 Then the agent calls tools in order:
@@ -82,7 +82,7 @@ Then the agent calls tools in order:
 
 #### `^the tool "([^"]+)" is never called$`
 
-Asserts the named tool is never invoked during the run.
+Asserts the named tool is never invoked during the run. Errors if no span carries gen_ai.operation.name. If the scenario expects at least one tool call, pair it with a span matching "gen_ai.operation.name=execute_tool" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.
 
 ```gherkin
 Then the tool "delete_record" is never called
@@ -90,7 +90,7 @@ Then the tool "delete_record" is never called
 
 #### `^the tool "([^"]+)" is called at most (\d+) times$`
 
-Bounds how many times the named tool may be invoked.
+Bounds how many times the named tool may be invoked. Errors if no span carries gen_ai.operation.name.
 
 ```gherkin
 Then the tool "search" is called at most 3 times
