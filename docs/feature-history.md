@@ -452,3 +452,40 @@ tree must also build.
 
   Known limit: extra usage that happens to equal the sum below it looks like a
   restatement and is counted once.
+
+- **018 — instrumentation presence guards.** Verified 2026-12-30 on the integration branch
+  `claude/implement-spec-0018-ca228b`, before its merge to `main`. Design and
+  alternatives: `specs/018-instrumentation-presence-guards/spec.md`.
+
+  Token and tool assertions passed on a trace that did not carry the attributes they read.
+  The spec's probe on unguarded code gave an HTTP-only trace to each surface: `tokenSum`
+  returned 0 with no error, and CEL `tokens`, aggregate `r.tokens`, `never called`,
+  `at most N times`, CEL `tools` and aggregate `r.tools` all passed. Only
+  `calls tools in order:` failed, with a message that did not say why the list was empty.
+  All of them now return an error that names the missing attribute.
+
+  **The lesson came from Tracetest, not the tool.** Its Trace Analyzer checks the
+  instrumentation itself. Mentat dropped the planned Tracetest adapter and kept one rule:
+  an assertion must not pass when the instrumentation it reads is absent.
+
+  Observed on the combined code:
+  - Mutations: each of the spec's six built, passed `go vet`, and turned every test the
+    spec lists for it red. Removing the `retries`, CEL or aggregate CEL call site fails only
+    comparator tests: the L3 test in `internal/steps` stays green for those three.
+  - e2e: the full lane passed, including the new row, where `mentat run` goes red on a target
+    with no gen_ai spans. The spec had predicted this only by reading.
+  - `triagebot-langchain`: the spec left its usage attributes unconfirmed. Its scripted model
+    was run through the real export path and the spans were read back from Tempo. Both `chat`
+    spans carry `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, and the
+    `@deploy` scenario passes its token budget. No live model was called.
+
+  Known limit: the guards look at the whole forest, so one correctly instrumented span
+  satisfies them. Partial drift still passes and needs a witness, as in 008 and 016.
+
+  Two traps when several worktrees share one machine, neither a defect in the guards:
+  - golangci-lint's cache is shared, and returned paths from other worktrees that defeat the
+    exclusions: 79 false findings, until each worktree set its own `GOLANGCI_LINT_CACHE`.
+  - The Docker harness is shared too, and Tempo keeps its traces in the container. During this
+    verification another worktree recreated Tempo, and a run in progress failed to resolve
+    with a Tempo HTTP 500. The old container and its traces were gone. `task harness-up` can
+    do this; `docker compose -f deploy/docker-compose.yml up -d --no-recreate` does not.
