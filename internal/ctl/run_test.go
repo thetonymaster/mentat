@@ -378,3 +378,18 @@ func TestRenderSummaryDerivationErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderSummaryWithoutUsage pins the lenient side of the token guard (018): a token
+// assertion errors on a run with no usage attributes, but its summary still renders.
+func TestRenderSummaryWithoutUsage(t *testing.T) {
+	t.Parallel()
+	span := &trace.Span{ID: "s1", Name: "GET /", Attrs: map[string]string{"http.method": "GET"}}
+	ev := core.Evidence{RunID: "x", Trace: &trace.Trace{Roots: []*trace.Span{span}, Spans: []*trace.Span{span}}}
+	got, err := RenderSummary(ev, nil)
+	if err != nil {
+		t.Fatalf("RenderSummary: %v", err)
+	}
+	if want := "tokens: in 0 out 0\n"; !strings.Contains(got, want) {
+		t.Fatalf("summary missing %q in:\n%s", want, got)
+	}
+}

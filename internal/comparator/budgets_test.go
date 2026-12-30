@@ -38,6 +38,20 @@ func rawAttrTrace(key, raw string) *trace.Trace {
 	}}}
 }
 
+// tokensGuardText is the tokens guard's contract (spec 018, "Error text"), written out
+// here so a change to the wording has to be made twice.
+const tokensGuardText = "tokens not available: no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens; " +
+	"instrument the agent's model calls with gen_ai usage attributes, or drop the token assertion " +
+	"(on a request-scoped target, the spans carrying usage may also have arrived after the completeness window)"
+
+// httpOnlyTrace builds an uninstrumented trace: one HTTP span and no gen_ai attribute.
+func httpOnlyTrace() *trace.Trace {
+	return &trace.Trace{Spans: []*trace.Span{{
+		Name:  "GET /",
+		Attrs: map[string]string{"http.method": "GET"},
+	}}}
+}
+
 // costTrace builds a trace whose single span carries a cost_usd attribute.
 func costTrace(cost float64) *trace.Trace {
 	return &trace.Trace{Spans: []*trace.Span{{
@@ -182,6 +196,47 @@ func TestBudgetsName(t *testing.T) {
 	}
 }
 
+// TestTokensGuard pins the presence rule: a trace with no usage attribute has no token
+// total, which is not the same as a total of 0.
+func TestTokensGuard(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		tr         *trace.Trace
+		wantTotal  int
+		wantErrSub string
+	}{
+		{name: "no usage attribute is an error", tr: httpOnlyTrace(), wantErrSub: tokensGuardText},
+		{name: "explicit zero usage counts as present", tr: tokenTrace(0, 0), wantTotal: 0},
+		{name: "input tokens alone are enough", tr: rawAttrTrace(genai.InTokens, "10"), wantTotal: 10},
+		{name: "malformed usage keeps its own error", tr: rawAttrTrace(genai.InTokens, "abc"), wantErrSub: "invalid gen_ai.usage.input_tokens"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			total, err := tokenSum(tt.tr)
+			if tt.wantErrSub == "" {
+				if err != nil {
+					t.Fatalf("tokenSum: unexpected error: %v", err)
+				}
+				if total != tt.wantTotal {
+					t.Fatalf("total = %d, want %d", total, tt.wantTotal)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("tokenSum = %d with no error, want an error containing %q", total, tt.wantErrSub)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrSub) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.wantErrSub)
+			}
+			if tt.wantErrSub != tokensGuardText && strings.Contains(err.Error(), tokensGuardText) {
+				t.Fatalf("error = %q, want the original error and not the tokens guard", err)
+			}
+		})
+	}
+}
+
 // TestTokensInOut pins the exported in/out split accessor (US7): it reuses the
 // same per-span domain check as tokenSum (non-negative int, hard error on
 // malformed) but reports input and output separately for the mentatctl summary.
@@ -202,6 +257,7 @@ func TestTokensInOut(t *testing.T) {
 		{name: "sums across spans, non-llm spans contribute zero", tr: multi, wantIn: 125, wantOut: 45},
 		{name: "nil trace is zero not error", tr: nil, wantIn: 0, wantOut: 0},
 		{name: "empty trace is zero", tr: &trace.Trace{}, wantIn: 0, wantOut: 0},
+		{name: "trace without usage is zero not error (reports stay lenient)", tr: httpOnlyTrace(), wantIn: 0, wantOut: 0},
 		{name: "malformed input token is a hard error", tr: rawAttrTrace(genai.InTokens, "abc"), wantErr: true},
 		{name: "malformed output token is a hard error", tr: rawAttrTrace(genai.OutTokens, "-3"), wantErr: true},
 	}
@@ -265,6 +321,12 @@ func TestBudgetsCompare(t *testing.T) {
 			ev:       core.Evidence{Trace: tokenTrace(9000, 4000)},
 			exp:      BudgetExpectation{MaxTokens: IntPtr(5000)},
 			wantPass: false,
+		},
+		{
+			name:    "tokens: no usage attribute returns error",
+			ev:      core.Evidence{Trace: httpOnlyTrace()},
+			exp:     BudgetExpectation{MaxTokens: IntPtr(1000)},
+			wantErr: true,
 		},
 		{
 			name:    "tokens: malformed input_tokens returns error",
