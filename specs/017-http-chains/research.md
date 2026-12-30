@@ -931,5 +931,7 @@ changed, so there is no new `Intersects` result.
   They now read exact copies, and a Chain row without a copy fails the test too.
 - `mentat validate --help` did not name placeholders, saved values or polls.
   `TestValidateUsageListsTheChecksItPerforms` was red for each before the text changed.
-- Not covered: a step that misspells `request` or `header`. Nothing marks such text as a
-  header step.
+- A word up to two letters away from `request` or `header` counts as it, so `requset` and
+  `haeder` are covered. Not covered: a step that leaves one of the words out, or misspells it
+  by more. Hiding every step that matches nothing would cover those, but then no such message
+  would say which text is wrong.

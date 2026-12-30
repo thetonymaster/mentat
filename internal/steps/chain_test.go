@@ -854,6 +854,8 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 	for _, mistyped := range []string{
 		`the next request has header "X-K" set to: "s3cret"`,
 		`the next request has s3cret as header X-K`,
+		`the next requset has header "X-K" set to "s3cret"`,
+		`the next request has haeder "X-K" set to "s3cret"`,
 		`the next request has header "X-K" with value "s3cret"`,
 		`the next request has the header "X-K" set to "s3cret"`,
 		`the next request has header X-K set to "s3cret"`,
@@ -911,6 +913,12 @@ func TestRedactHeaderValue(t *testing.T) {
 		{name: "the word header in the value", text: `the next request has header "X-K" set: "s3cret header"`, want: hidden},
 		{name: "value ahead of the word header", text: `the next request has "s3cret" as header "X-K"`, want: hidden},
 		{name: "unquoted value ahead of the word header", text: `the next request has s3cret as header X-K`, want: hidden},
+		{name: "misspelled request", text: `the next requset has header "X-K" set to "s3cret"`, want: hidden},
+		{name: "misspelled header", text: `the next request has hedaer "X-K" set to "s3cret"`, want: hidden},
+		{name: "both misspelled", text: `the next reqest has headr "X-K" set to "s3cret"`, want: hidden},
+		{name: "one joined word", text: `the requestHeader X-K is s3cret`, want: hidden},
+		{name: "word that is not close to header", text: `the next request has order "7"`, want: `the next request has order "7"`},
+		{name: "word that is not close to request", text: `the header of the report is "a"`, want: `the header of the report is "a"`},
 		{name: "no request", text: `the result contains "header"`, want: `the result contains "header"`},
 		{name: "no header", text: `I send the request with body:`, want: `I send the request with body:`},
 		{name: "empty", text: "", want: ""},
@@ -936,5 +944,24 @@ func TestShorterStepDoesNotUncoverAHeaderValue(t *testing.T) {
 	want := "step is undefined: <redacted: a step about a request header>"
 	if got := strings.Join(sr.Reasons, "; "); sr.Pass || !strings.HasSuffix(got, want) || strings.Contains(got, "s3cret") {
 		t.Errorf("Pass = %v, reasons = %q; want a failure that ends in %q", sr.Pass, got, want)
+	}
+}
+
+// TestRedactionKeepsTheOtherSteps: only the header setup step may look like one, or the
+// messages about the others would lose their text.
+func TestRedactionKeepsTheOtherSteps(t *testing.T) {
+	t.Parallel()
+	hidden := 0
+	for _, sd := range stepDefs {
+		_, text, _ := strings.Cut(sd.example, " ") // the example starts with a keyword
+		if redactHeaderValue(text) != text {
+			hidden++
+			if !strings.HasPrefix(text, "the next request has header ") {
+				t.Errorf("the example %q is hidden", sd.example)
+			}
+		}
+	}
+	if hidden != 1 {
+		t.Errorf("%d examples are changed, want only the header step", hidden)
 	}
 }

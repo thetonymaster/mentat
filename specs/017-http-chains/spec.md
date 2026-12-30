@@ -170,7 +170,8 @@ smaller choices are in [research.md](./research.md), under each ticket.
         report, also hide header values. godog's console output does not: it prints each
         step as written.
     *   Only a header step written as defined shows its name. Any other step text that
-        contains both `request` and `header` is replaced by
+        contains both `request` and `header`, or words up to two letters away from them, is
+        replaced by
         `<redacted: a step about a request header>`, because a mistyped step can hold the
         value anywhere. This also hides some steps that hold no secret.
 *   **Lazy fetch (#69).** `chainCEL` returns a struct that embeds `ChainCEL`, because of

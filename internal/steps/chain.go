@@ -24,21 +24,49 @@ var errMixedDrive = errors.New("an existing drive step cannot share a scenario w
 // value, so it also covers a step that failed to bind because of one.
 var reHeaderValue = regexp.MustCompile(`(?s)^(the next request has header "[^"]+" set to ").*$`)
 
-// A step whose text mentions both may be a mistyped header setup step.
-var (
-	reRequestWord = regexp.MustCompile(`(?i)request`)
-	reHeaderWord  = regexp.MustCompile(`(?i)header`)
-)
+// reWord matches one word of a step.
+var reWord = regexp.MustCompile(`\pL+`)
+
+// mentionsWord reports whether a word of text contains want, or is a misspelling of it: up to two
+// letters added, left out or replaced, which covers two swapped letters.
+func mentionsWord(text, want string) bool {
+	return slices.ContainsFunc(reWord.FindAllString(strings.ToLower(text), -1), func(word string) bool {
+		return strings.Contains(word, want) || editDistance(word, want) <= 2
+	})
+}
+
+// editDistance returns how many letters must be added, left out or replaced to turn a into b.
+func editDistance(a, b string) int {
+	to := []rune(b)
+	row := make([]int, len(to)+1) // the distances from the letters of a read so far
+	for j := range row {
+		row[j] = j
+	}
+	for _, letter := range a {
+		diagonal := row[0]
+		row[0]++
+		for j := range to {
+			replaced := diagonal
+			if letter != to[j] {
+				replaced++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(replaced, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(to)]
+}
 
 // redactHeaderValue returns a step's text for use in a message. A header value may be a
-// secret, and messages end up in reports. In a mistyped header step it can be anywhere, so
-// none of the text is kept. That also hides some steps that hold no secret, which is the
+// secret, and messages end up in reports. A step that mentions both a request and a header
+// may be a mistyped header step, which can have the value anywhere, so none of its text is
+// kept. That also hides some steps that hold no secret, which is the
 // safe mistake.
 func redactHeaderValue(text string) string {
 	if reHeaderValue.MatchString(text) {
 		return reHeaderValue.ReplaceAllString(text, `$1<redacted>"`)
 	}
-	if reHeaderWord.MatchString(text) && reRequestWord.MatchString(text) {
+	if mentionsWord(text, "request") && mentionsWord(text, "header") {
 		return "<redacted: a step about a request header>"
 	}
 	return text
