@@ -404,34 +404,16 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		defer cancel()
 	}
 
-	sem := e.sems[target]
-	select {
-	case sem <- struct{}{}:
-	case <-runCtx.Done():
-		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
-		if werr == nil {
-			werr = fmt.Errorf("engine: drive %q: %w", target, runCtx.Err())
-		}
-		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: werr.Error()}, werr
+	release, err := e.acquireSlot(ctx, runCtx, target, "drive", budget)
+	if err != nil {
+		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: err.Error()}, err
 	}
 	// The slot bounds SUT execution only (FR-001): it is released explicitly the
 	// moment drv.Run returns — never held through trace resolution — so parallel
-	// runs overlap their ingestion waits instead of summing them. Explicit release
-	// on every path below, not defer-to-end-of-run (feature 004, research R2).
-
-	// If the batch/scenario was cancelled while we waited for the slot, do not start
-	// the SUT — its result would be discarded (FR-008). Abort before driving.
-	if runCtx.Err() != nil {
-		<-sem
-		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
-		if werr == nil {
-			werr = fmt.Errorf("engine: drive %q: %w", target, runCtx.Err())
-		}
-		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: werr.Error()}, werr
-	}
-
+	// runs overlap their ingestion waits instead of summing them. Explicit release,
+	// not defer-to-end-of-run (feature 004, research R2).
 	res, err := drv.Run(runCtx, spec)
-	<-sem // SUT finished (or failed): free the slot before any resolution work
+	release() // SUT finished (or failed): free the slot before any resolution work
 	if err != nil {
 		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
 		if werr == nil {
@@ -449,6 +431,34 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		return core.Evidence{RunID: runID, Output: res.Output, Failed: true, FailureKind: core.FailureKindResolve, FailureMsg: werr.Error()}, werr
 	}
 	return core.Evidence{RunID: runID, Trace: tr, Output: res.Output}, nil
+}
+
+// acquireSlot waits for one of the target's concurrency slots until run is done.
+// On success the caller must call release exactly once, as soon as the SUT work
+// returns. On error no slot is held and release is nil. parent is the context run
+// derives from; it tells a run-budget timeout from a scenario/suite cancellation
+// (see budgetTimeout). phase names the caller's step in the error.
+func (e *Engine) acquireSlot(parent, run context.Context, target, phase string, budget config.RunBudget) (release func(), err error) {
+	waitErr := func() error {
+		if werr := budgetTimeout(parent, run, target, phase, budget); werr != nil {
+			return werr
+		}
+		return fmt.Errorf("engine: %s %q: %w", phase, target, run.Err())
+	}
+
+	sem := e.sems[target]
+	select {
+	case sem <- struct{}{}:
+	case <-run.Done():
+		return nil, waitErr()
+	}
+	// If the batch/scenario was cancelled while we waited for the slot, do not start
+	// the SUT — its result would be discarded (FR-008). Abort before driving.
+	if run.Err() != nil {
+		<-sem
+		return nil, waitErr()
+	}
+	return func() { <-sem }, nil
 }
 
 // budgetTimeout returns the FR-007 per-run-budget-timeout error for a phase
