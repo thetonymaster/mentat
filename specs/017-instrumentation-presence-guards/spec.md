@@ -110,9 +110,11 @@ Goals).
     with the same reasons as before 017. Existing error messages are unchanged.
 *   A hermetic L3 test in `make ci` proves that each guard turns a passing
     scenario red. One e2e row proves the same through `mentat run`.
-*   The step reference documents a positive control: pair
-    `the tool "x" is never called` with
-    `a span matching "gen_ai.operation.name=execute_tool" exists`. It detects
+*   The step reference documents a positive control for scenarios that expect
+    at least one tool call: pair `the tool "x" is never called` with
+    `a span matching "gen_ai.operation.name=execute_tool" exists`. Do not add
+    it where calling no tools is a healthy result (CUJ 3), because the control
+    would fail that run. It detects
     only the loss of every `execute_tool` span. A rename that leaves at least
     one correctly named tool span still passes, so partial drift needs a
     witness (Future Improvements).
@@ -709,7 +711,7 @@ For each unit:
     | Line | Step | Sentence appended (Go source) |
     |---|---|---|
     | 184 | `the agent calls tools in order:` | ` Errors if no span carries gen_ai.operation.name.` |
-    | 191 | `the tool "…" is never called` | ` Errors if no span carries gen_ai.operation.name; pair it with a span matching \"gen_ai.operation.name=execute_tool\" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.` |
+    | 191 | `the tool "…" is never called` | ` Errors if no span carries gen_ai.operation.name. If the scenario expects at least one tool call, pair it with a span matching \"gen_ai.operation.name=execute_tool\" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.` |
     | 198 | `the tool "…" is called at most N times` | ` Errors if no span carries gen_ai.operation.name.` |
     | 221 | `total tokens are under N` | ` Errors if no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens.` |
 
@@ -742,7 +744,8 @@ For each unit:
     *   the cache-hit failure and its effect on `@runs(N)` aggregates (see
         Risks);
     *   the new message for `the agent calls tools in order:`;
-    *   the positive control, and that it catches only the loss of every
+    *   the positive control, that it applies only to scenarios that expect a
+        tool call, and that it catches only the loss of every
         `execute_tool` span, not one renamed span among others.
 5.  `internal/comparator/EGM.md` *(modify)*. Add invariants:
     *   The token and tool comparators, and both CEL bindings, return an
