@@ -209,3 +209,50 @@ func TestCostParityBudgetsAndCEL(t *testing.T) {
 		t.Fatalf("cel cost==30.0: pass=%v err=%v reasons=%v", v.Pass, err, v.Reasons)
 	}
 }
+
+func TestCELNeedsTrace(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		expr    string
+		want    bool
+		wantErr string // fragment; empty means no error
+	}{
+		{name: "status", expr: `status == 200`},
+		{name: "exit code", expr: `exitCode == 0`},
+		{name: "body", expr: `body.id == "7"`},
+		{name: "body text", expr: `bodyText == ""`},
+		{name: "answer", expr: `answer == "x"`},
+		{name: "no variable", expr: `true`},
+		{name: "a trace variable's name in a string", expr: `answer == "tokens"`},
+		{name: "tokens", expr: `tokens < 10`, want: true},
+		{name: "cost", expr: `cost < 0.5`, want: true},
+		{name: "errors", expr: `errors == 0`, want: true},
+		{name: "latency", expr: `latencyMs < 10`, want: true},
+		{name: "tools", expr: `"search" in tools`, want: true},
+		{name: "services", expr: `services.size() == 1`, want: true},
+		{name: "response and trace", expr: `status == 200 || tokens < 10`, want: true},
+		{name: "syntax error", expr: `status ==`, wantErr: `cel: compiling "status =="`},
+		{name: "unknown variable", expr: `nope == 1`, wantErr: "undeclared reference to 'nope'"},
+		{name: "not a bool", expr: `tokens`, wantErr: `cel: expression "tokens" must evaluate to bool`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, ok := NewCEL(nil).(interface{ NeedsTrace(string) (bool, error) })
+			if !ok {
+				t.Fatal("the cel comparator has no NeedsTrace method")
+			}
+			got, err := c.NeedsTrace(tt.expr)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("NeedsTrace(%q) = %v, %v; want %v", tt.expr, got, err, tt.want)
+			}
+		})
+	}
+}

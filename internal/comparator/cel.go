@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -70,6 +71,16 @@ func (c *celComparator) program(expr string) (*celengine.Program, error) {
 	prg = c.programs[expr]
 	c.mu.RUnlock()
 	return prg, nil
+}
+
+// NeedsTrace reports whether expr reads any variable that is computed from the trace. An
+// expression that does not compile is an error, not a guess.
+func (c *celComparator) NeedsTrace(expr string) (bool, error) {
+	prg, err := c.program(expr)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(prg.References(), func(name string) bool { return traceVars[name] }), nil
 }
 
 // Compare binds only the schema variables the expression references (§6),
