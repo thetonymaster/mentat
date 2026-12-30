@@ -444,3 +444,171 @@ The run-time refusals of #67 stay. A run now stops before it reaches most of the
 `TestChainIsRefusedAtRunTime` runs its scenarios without the checks made before the first
 step (`runUnchecked`), and gained the "session already resolved" case that was in
 `TestChainMeta`.
+
+## Ticket #71: a value saved from a response
+
+Mutation proofs, logged as for #67. `(c)` is the guard of the spec's item 20 table.
+
+- (c) drop the undefined-var rule, L3
+  - VERIFY: Ran `TestChainMeta/\(c\)` — Result: FAIL (chain_meta_test.go:300: Pass = false, reasons = "call #2: path part: {{nope}} is not defined"; want a failure containing "scenario-init: undefined-var: step \"I send GET)
+  - VERIFY: Ran `TestChainMeta/\(c\)` after the revert — Result: PASS
+- the same mutation, at the validator
+  - VERIFY: Ran `TestValidateCollectsAllFindings` — Result: FAIL (validate_test.go:152: missing finding class "undefined-var" in output: TMP [expectations] expectations: "TMP pattern "broken" clause 1: clause has no recognized key (want)
+  - VERIFY: Ran `TestValidateCollectsAllFindings` after the revert — Result: PASS
+- undefined-var ignores the order of the steps
+  - VERIFY: Ran `TestChainFindings/a_name_saved_too_late` — Result: FAIL (chain_check_test.go:322: findings: want:)
+  - VERIFY: Ran `TestChainFindings/a_name_saved_too_late` after the revert — Result: PASS
+- an unbound step saves nothing
+  - VERIFY: Ran `TestChainFindings/an_unbound_step_may_be_the_save` — Result: FAIL (chain_check_test.go:322: findings: 7 undefined-var: step "I send GET \"/a/{{id}}\"": uses {{id}} before any "I save" step defines it)
+  - VERIFY: Ran `TestChainFindings/an_unbound_step_may_be_the_save` after the revert — Result: PASS
+- a refused expression does not define its name
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_save_a_value` — Result: FAIL (chain_check_test.go:322: findings: 6 bad-cel: step "I save \"id\" from body.id + \"x\"": capture must be a selection such as body.items[0].id)
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_save_a_value` after the revert — Result: PASS
+- drop bad-placeholder
+  - VERIFY: Ran `TestChainFindings/malformed_placeholders` — Result: FAIL (chain_check_test.go:322: findings: want:)
+  - VERIFY: Ran `TestChainFindings/malformed_placeholders` after the revert — Result: PASS
+- drop bad-cel for captures
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_save_a_value` — Result: FAIL (chain_check_test.go:322: findings: want:)
+  - VERIFY: Ran `TestChainFindings/expressions_that_cannot_save_a_value` after the revert — Result: PASS
+- the same mutation, at the validator
+  - VERIFY: Ran `TestValidateCollectsAllFindings` — Result: FAIL (validate_test.go:183: expected bad-cel finding at line 22 TMP [expectations] expectations: "TMP pattern "broken" clause 1: clause has no recognized key (want one of exist)
+  - VERIFY: Ran `TestValidateCollectsAllFindings` after the revert — Result: PASS
+- header values are not scanned
+  - VERIFY: Ran `TestChainFindings/names_that_no_step_saves` — Result: FAIL (chain_check_test.go:322: findings: 5 undefined-var: step "I send GET \"/a/{{id}}?b={{q}}\"": uses {{id}} before any "I save" step defines it)
+  - VERIFY: Ran `TestChainFindings/names_that_no_step_saves` after the revert — Result: PASS
+- bodies are not scanned
+  - VERIFY: Ran `TestChainFindings/names_that_no_step_saves` — Result: FAIL (chain_check_test.go:322: findings: 5 undefined-var: step "I send GET \"/a/{{id}}?b={{q}}\"": uses {{id}} before any "I save" step defines it)
+  - VERIFY: Ran `TestChainFindings/names_that_no_step_saves` after the revert — Result: PASS
+- a malformed placeholder of a header is quoted
+  - VERIFY: Ran `TestHeaderValuesNeverAppear` — Result: FAIL (chain_test.go:760: error = call #1: header part: "{{s3cret" does not start a {{name}} placeholder, want "call #1: header part: \"{{\" does not start a {{name}} placeholde)
+  - VERIFY: Ran `TestHeaderValuesNeverAppear` after the revert — Result: PASS
+- an undefined name is sent as nothing
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/undefined_name` — Result: FAIL (chain_test.go:207: failure = "", want "call #1: header part: {{id}} is not defined" chain_test.go:210: the system under test received 1 requests, want 0)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/undefined_name` after the revert — Result: PASS
+- a malformed placeholder is sent as it is
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/malformed_placeholder` — Result: FAIL (chain_test.go:207: failure = "call #1: GET http://127.0.0.1:PORT/things/{{id returned 404, expected 2xx; declare it with \"the next response has status 404\"", want "call)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/malformed_placeholder` after the revert — Result: PASS
+- a value is substituted again
+  - VERIFY: Ran `TestSubstitute/.*again` — Result: FAIL (substitute_test.go:80: substitute("body", "{\"a\":\"{{tpl}}{{id}}\"}") = "{\"a\":\"77\"}", ""; want "{\"a\":\"{{id}}7\"}", "")
+  - VERIFY: Ran `TestSubstitute/.*again` after the revert — Result: PASS
+- path values are not escaped
+  - VERIFY: Ran `TestSubstitute/path_value` — Result: FAIL (substitute_test.go:80: substitute("path", "/{{pct}}") = "", "path part: the segment \"{{pct}}\" becomes \"%2e\", which a server may resolve to another path"; want "/%252e)
+  - VERIFY: Ran `TestSubstitute/path_value` after the revert — Result: PASS
+- query values are escaped as path values
+  - VERIFY: Ran `TestSubstitute/query` — Result: FAIL (substitute_test.go:80: substitute("path", "/things?q={{amp}}&r={{id}}") = "/things?q=a%20b&c&r=7", ""; want "/things?q=a+b%26c&r=7", "")
+  - VERIFY: Ran `TestSubstitute/query` after the revert — Result: PASS
+- escaping switches at a question mark of a value
+  - VERIFY: Ran `TestSubstitute/escaping_switches` — Result: FAIL (substitute_test.go:80: substitute("path", "/{{ask}}/{{amp}}?q={{ask}}") = "/a%3F+b/a%20b&c?q=a%3F+b", ""; want "/a%3F%20b/a%20b&c?q=a%3F+b", "")
+  - VERIFY: Ran `TestSubstitute/escaping_switches` after the revert — Result: PASS
+- accept a dot value
+  - VERIFY: Ran `TestSubstitute/dot_value_inside_a_segment` — Result: FAIL (substitute_test.go:80: substitute("path", "/v1{{dot}}5") = "/v1.5", ""; want "", "path part: {{dot}} is \".\", which a server may resolve to another path")
+  - VERIFY: Ran `TestSubstitute/dot_value_inside_a_segment` after the revert — Result: PASS
+- the same mutation, L3 (the segment check still refuses it)
+  - VERIFY: Ran `TestChainMeta/a_value_that_would_change_the_route` — Result: FAIL (chain_meta_test.go:300: Pass = false, reasons = "call #2: path part: the segment \"{{up}}\" becomes \"..\", which a server may resolve to another path"; want a failure co)
+  - VERIFY: Ran `TestChainMeta/a_value_that_would_change_the_route` after the revert — Result: PASS
+- accept an assembled dot segment
+  - VERIFY: Ran `TestSubstitute/.*dot_segment` — Result: FAIL (substitute_test.go:80: substitute("path", "/a/%2E%2e{{empty}}") = "/a/%2E%2e", ""; want "", "path part: the segment \"%2E%2e{{empty}}\" becomes \"%2E%2e\", which a server)
+  - VERIFY: Ran `TestSubstitute/.*dot_segment` after the revert — Result: PASS
+- strings in a body are not escaped
+  - VERIFY: Ran `TestSubstitute/body_string` — Result: FAIL (substitute_test.go:80: substitute("body", "{\"a\":\"{{quote}}\",\"b\":\"x{{ctl}}\"}") = "{\"a\":\"say \"hi\" \\o/\",\"b\":\"xa\nb\x01\"}", ""; want "{\"a\":\"say \\\"hi\\)
+  - VERIFY: Ran `TestSubstitute/body_string` after the revert — Result: PASS
+- accept any value outside a JSON string
+  - VERIFY: Ran `TestSubstitute/.*outside_a_string` — Result: FAIL (substitute_test.go:80: substitute("body", "{\"a\":{{inject}}}") = "{\"a\":0,true}", ""; want "", "body part: {{inject}} is \"0,true\", which is not a JSON number, true, f)
+  - VERIFY: Ran `TestSubstitute/.*outside_a_string` after the revert — Result: PASS
+- accept an unpaired backslash
+  - VERIFY: Ran `TestSubstitute/unpaired_backslash` — Result: FAIL (substitute_test.go:80: substitute("body", "{\"a\":\"\\{{word}}\"}") = "{\"a\":\"\\abc\"}", ""; want "", "body: {{word}} follows an unpaired backslash")
+  - VERIFY: Ran `TestSubstitute/unpaired_backslash` after the revert — Result: PASS
+- an escaped quote ends a string
+  - VERIFY: Ran `TestSubstitute/escaped_quote` — Result: FAIL (substitute_test.go:80: substitute("body", "{\"a\":\"\\\"{{word}}\"}") = "", "body part: {{word}} is \"abc\", which is not a JSON number, true, false or null; to send a st)
+  - VERIFY: Ran `TestSubstitute/escaped_quote` after the revert — Result: PASS
+- the line-break check is dropped
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(LF|CR|saved)` — Result: FAIL (chain_test.go:760: error = call #1: GET http://127.0.0.1:PORT/a: engine: call GET http://127.0.0.1:PORT/a: http: GET http://127.0.0.1:PORT/a for run "r": Get "http://127.)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/(LF|CR|saved)` after the revert — Result: PASS
+- the line-break check runs before substitution
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/saved_value_with_a_line_break` — Result: FAIL (chain_test.go:760: error = call #1: GET http://127.0.0.1:PORT/a: engine: call GET http://127.0.0.1:PORT/a: http: GET http://127.0.0.1:PORT/a for run "r": Get "http://127.)
+  - VERIFY: Ran `TestHeaderValuesNeverAppearInErrors/saved_value_with_a_line_break` after the revert — Result: PASS
+- saved values outlive their scenario
+  - VERIFY: Ran `TestSavedValuesEndWithTheirScenario` — Result: FAIL (chain_test.go:229: failure = "", want "call #1: path part: {{s}} is not defined")
+  - VERIFY: Ran `TestSavedValuesEndWithTheirScenario` after the revert — Result: PASS
+- a name keeps its first value
+  - VERIFY: Ran `TestCaptureKeepsTheLatestValue` — Result: FAIL (chain_test.go:262: saved values = map["p":"/a" "s":"200"], want map["p":"/b" "s":"200"])
+  - VERIFY: Ran `TestCaptureKeepsTheLatestValue` after the revert — Result: PASS
+- save before any response
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/save_before` — Result: FAIL (chain_test.go:207: failure = "save \"id\" from body.id: an existing drive step cannot share a scenario with chain steps", want "save \"id\" from body.id: no response yet;)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/save_before` after the revert — Result: PASS
+- save after an existing drive step
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/save_from` — Result: FAIL (chain_test.go:207: failure = "call #0: save \"id\" from body.id: cel: response body is empty", want "save \"id\" from body.id: an existing drive step cannot share a scena)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/save_from` after the revert — Result: PASS
+- a failed save does not fail its step, L3
+  - VERIFY: Ran `TestChainMeta/a_save_that_finds_nothing` — Result: FAIL (chain_meta_test.go:300: Pass = false, reasons = "call #2: path part: {{id}} is not defined"; want a failure containing "call #1: save \"id\" from body.id: cel: evaluating)
+  - VERIFY: Ran `TestChainMeta/a_save_that_finds_nothing` after the revert — Result: PASS
+- the capture row reads the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared` — Result: FAIL (chain_test.go:374: trace on ev = 0x0 and on evs = 0x0, want the same one on both, present = true controller.go:97: missing call(s) to *mocks.MockCorrelator.Resolve(is any)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceIffDeclared` after the revert — Result: PASS
+- accept trace variables in a capture
+  - VERIFY: Ran `TestCELCompileCapture` — Result: FAIL (cel_test.go:317: CompileCapture error = <nil>, want prefix "references trace variable \"tokens\"")
+  - VERIFY: Ran `TestCELCompileCapture` after the revert — Result: PASS
+- accept computed captures
+  - VERIFY: Ran `TestCELCompileCapture` — Result: FAIL (cel_test.go:317: CompileCapture error = <nil>, want prefix "capture must be a selection such as body.items[0].id")
+  - VERIFY: Ran `TestCELCompileCapture` after the revert — Result: PASS
+- has() counts as a selection
+  - VERIFY: Ran `TestCompileValue/presence_test` — Result: FAIL (cel_test.go:182: IsSelection() = true, want false)
+  - VERIFY: Ran `TestCompileValue/presence_test` after the revert — Result: PASS
+- a computed index counts as a selection
+  - VERIFY: Ran `TestCompileValue/computed_index` — Result: FAIL (cel_test.go:182: IsSelection() = true, want false)
+  - VERIFY: Ran `TestCompileValue/computed_index` after the revert — Result: PASS
+- save a null
+  - VERIFY: Ran `TestCELCapture/null` — Result: FAIL (cel_test.go:382: Capture = "null", <nil>; want an error containing "is null")
+  - VERIFY: Ran `TestCELCapture/null` after the revert — Result: PASS
+- save a list
+  - VERIFY: Ran `TestCELCapture/list` — Result: FAIL (cel_test.go:382: Capture = "[1 2]", <nil>; want an error containing "is a list")
+  - VERIFY: Ran `TestCELCapture/list` after the revert — Result: PASS
+- save a map
+  - VERIFY: Ran `TestCELCapture/(map|whole)` — Result: FAIL (cel_test.go:382: Capture = "map[n:1]", <nil>; want an error containing "is a map")
+  - VERIFY: Ran `TestCELCapture/(map|whole)` after the revert — Result: PASS
+- save a double
+  - VERIFY: Ran `TestCELCapture/(integer_beyond|fraction)` — Result: FAIL (cel_test.go:382: Capture = "9.223372036854776e+18", <nil>; want an error containing "is not an integer that fits in 64 bits")
+  - VERIFY: Ran `TestCELCapture/(integer_beyond|fraction)` after the revert — Result: PASS
+- captures parse numbers as doubles
+  - VERIFY: Ran `TestCELCapture/integer_that_a_double_rounds` — Result: FAIL (cel_test.go:387: Capture = "", the value (about 9.007199254740992e+15) is not an integer that fits in 64 bits, so it may have lost digits; want "9007199254740993")
+  - VERIFY: Ran `TestCELCapture/integer_that_a_double_rounds` after the revert — Result: PASS
+- text after the JSON is ignored
+  - VERIFY: Ran `TestCELCapture/text_after` — Result: FAIL (cel_test.go:382: Capture = "1", <nil>; want an error containing "cel: response body is not valid JSON")
+  - VERIFY: Ran `TestCELCapture/text_after` after the revert — Result: PASS
+- an empty body is null
+  - VERIFY: Ran `TestCELCapture/empty_body` — Result: FAIL (cel_test.go:382: Capture = "", cel: evaluating "body.n": no such key: n; want an error containing "cel: response body is empty")
+  - VERIFY: Ran `TestCELCapture/empty_body` after the revert — Result: PASS
+
+`Intersects` on the new pattern, through `TestBuiltinStepPatternsAreDecidedDisjoint`: 990
+pairs over 45 patterns decided, 44 of them with the new pattern, none intersecting and none
+refused. The e2e lane passed with the shared harness, and no golden changed.
+
+Restored from the #67 and #68 lists: `{{name}}` in a path, a header value and a body, with the
+error texts of §4.
+
+Choices the spec leaves open:
+
+- A path value of `.` or `..` is refused, and so is a finished path segment that a placeholder
+  helped to make `.` or `..`, such as `.{{a}}` with an empty `a`. A segment written as `%2e`
+  counts too. The query is not checked.
+- A malformed placeholder is quoted up to 40 characters after its braces, on one line. In a
+  header value only the `{{` is quoted, at run time and in findings, because the text after it
+  may be a secret.
+- An empty value is accepted in a path, a query, a header and a JSON string, so
+  `/things/{{id}}` with an empty `id` sends `/things/`.
+- `I save` before any response fails at run time with `no response yet; use an "I send" step
+  first`. `mentat validate` reports it as `no-run`. An `I save` whose expression is refused
+  still defines its name, so its uses are not `undefined-var` as well. After a step that no
+  definition matches, no name is `undefined-var`, because that step may be the one that saves it.
+- An empty body is an error when a capture reads `body`. `the run satisfies` still reads it as
+  null.
+- A body with a number that a double cannot hold, such as `1e400`, cannot be read at all, as
+  in `the run satisfies`. One that only loses digits is an error for its own capture alone.
+
+Choices that differ from the spec's text:
+
+- `CompileValue` accepts any result type, not only `dyn` and scalars. Item 17 wants `[1, 2]`
+  rejected as "not a selection", and a type rule would reject it first with another message.
+  The selection and trace-variable rules leave only `dyn` and scalar types.
+- `Capture` has no case for `uint`. No output variable has that type, and `parseBodyExact`
+  never makes one. Such a value would be an error.
