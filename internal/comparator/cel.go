@@ -90,7 +90,8 @@ func (c *celComparator) NeedsTrace(expr string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(prg.References(), func(name string) bool { return traceVars[name] }), nil
+	_, reads := traceVar(prg.References())
+	return reads, nil
 }
 
 // CompilePoll checks a condition that a poll step evaluates over each response. A poll runs
@@ -105,12 +106,19 @@ func (c *celComparator) CompilePoll(expr string) error {
 
 // refuseTrace returns an error when one of the variables is computed from the trace.
 func refuseTrace(refs []string) error {
-	for _, name := range refs {
-		if traceVars[name] {
-			return fmt.Errorf("references trace variable %q", name)
-		}
+	if name, reads := traceVar(refs); reads {
+		return fmt.Errorf("references trace variable %q", name)
 	}
 	return nil
+}
+
+// traceVar returns the first of the variables that is computed from the trace.
+func traceVar(refs []string) (string, bool) {
+	i := slices.IndexFunc(refs, func(name string) bool { return traceVars[name] })
+	if i < 0 {
+		return "", false
+	}
+	return refs[i], true
 }
 
 // CompileCapture checks an expression that a chain step saves a value with. It must pick a

@@ -612,8 +612,8 @@ func stepPatternsFor(phrases []contributedPhrase) (StepPatterns, error) {
 // paragraph above forbids. Adding one back re-opens it.
 //
 // Neither half can drift from what Run enforces, because both reach it the same way:
-// resolvePhrases, then newStepArguments and stepPatternsFor — the calls InitializerWithBudget
-// makes. There the patterns only classify steps for the chain pre-check (ChainFindings).
+// resolvePhrases, then newStepArguments and stepPatternsFor — the calls initializer makes.
+// There the patterns only classify steps for the chain pre-check (ChainFindings).
 // godog does the matching at run time: registerSteps hands it the patterns directly.
 //
 // # The third derivation: pattern-level overlap (013)
