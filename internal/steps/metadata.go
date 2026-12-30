@@ -457,7 +457,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Chain",
 		pattern: `^the next request has header "([^"]+)" set to "([^"]*)"$`,
-		summary: "Sets a header of the next request only, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.",
+		summary: "Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value.",
 		example: `And the next request has header "Idempotency-Key" set to "k-1"`,
 		handler: func(w *world) any { return w.queueHeader },
 		effect:  effectSetup,
@@ -465,7 +465,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Chain",
 		pattern: `^the next response has status (\d{3})$`,
-		summary: "Declares the exact status the next response must have, in place of the 2xx rule. It covers one request.",
+		summary: "Declares the exact status the next response must have, in place of the 2xx rule. It covers one request, and a poll does not take it: put the status in the poll's condition.",
 		example: `And the next response has status 201`,
 		handler: func(w *world) any { return w.queueStatus },
 		effect:  effectSetup,
@@ -477,6 +477,14 @@ var stepDefs = []stepDef{
 		example:    `And I save "id" from body.id`,
 		handler:    func(w *world) any { return w.capture },
 		outputOnly: true,
+	},
+	{
+		group:   "Chain",
+		pattern: `^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$`,
+		summary: "Repeats a request until its response meets a CEL condition over status, body, bodyText or answer, and fails when the time runs out. The interval is at least 100ms and shorter than the time limit. Any status is accepted: a non-2xx response that the condition cannot read is tried again, while such a 2xx response, or a request that gets no response, fails at once. The attempts carry no run id, so they are not in the trace. Response checks and saves use the last response.",
+		example: `When I poll GET "/things/7" every 100ms within 1s until body.status == "shipped"`,
+		handler: func(w *world) any { return w.poll },
+		effect:  effectDrive,
 	},
 
 	// --- extend ---

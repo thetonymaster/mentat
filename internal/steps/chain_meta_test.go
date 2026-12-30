@@ -91,6 +91,7 @@ func newChainHarness(t *testing.T, edit func(*config.Config), opts ...engine.Opt
 	t.Helper()
 	h := &chainHarness{}
 	st := &recordingStore{traces: map[string]*trace.Trace{}}
+	var orderReads atomic.Int64 // an order ships on its third read
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.requests.Add(1)
 		bag, err := baggage.Parse(r.Header.Get("baggage"))
@@ -106,6 +107,12 @@ func newChainHarness(t *testing.T, edit func(*config.Config), opts ...engine.Opt
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.Copy(w, r.Body)
 		case "GET /things/7":
+			_, _ = io.WriteString(w, `{"status":"shipped"}`)
+		case "GET /orders/7":
+			if orderReads.Add(1) < 3 {
+				_, _ = io.WriteString(w, `{"status":"pending"}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"status":"shipped"}`)
 		case "GET /headers":
 			_ = r.Header.Write(w)
@@ -155,6 +162,7 @@ func TestChainMeta(t *testing.T) {
 		// stands for the address of the system under test.
 		wantReason   string
 		wantRequests int64
+		wantUntraced int64 // how many of the requests carry no run id
 	}{
 		{
 			name:         "(a) one run id per chain",
@@ -280,6 +288,53 @@ func TestChainMeta(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
+			name:  "(d) poll timeout",
+			steps: []string{post, `When I poll GET "/things/7" every 200ms within 1s until body.status == "lost"`, `Then the result contains "shipped"`},
+			wantReason: `call #2: poll GET URL/things/7: timed out after 1s (5 attempts); ` +
+				`statuses seen: 200 ×5; last response: 200 "{\"status\":\"shipped\"}"`,
+			wantRequests: 6, wantUntraced: 5,
+		},
+		{
+			name: "(g) untraced poll",
+			steps: []string{
+				post, `When I poll GET "/orders/7" every 200ms within 20s until body.status == "shipped"`,
+				`Then the result contains "shipped"`, `And exactly 1 span matches "service.name=api"`,
+			},
+			wantRequests: 4, wantUntraced: 3,
+		},
+		{
+			name: "a poll first, then a send that uses its response",
+			steps: []string{
+				`When I poll GET "/orders/7" every 200ms within 20s until body.status in ["shipped", "lost"]`,
+				`And I save "s" from body.status`, `When I send GET "/search?s={{s}}"`, `Then the result equals "s=shipped"`,
+				`And exactly 1 span matches "service.name=api"`,
+			},
+			wantRequests: 4, wantUntraced: 3,
+		},
+		{
+			name: "a poll with a header and a saved value",
+			steps: []string{
+				`When I send GET "/things/7"`, `And I save "s" from body.status`,
+				`Given the next request has header "X-Key" set to "{{s}}"`,
+				`When I poll GET "/headers" every 200ms within 20s until bodyText.contains("X-Key: shipped")`,
+			},
+			wantRequests: 2, wantUntraced: 1,
+		},
+		{
+			name: "a poll condition that does not fit a 2xx response",
+			steps: []string{
+				post, `When I poll GET "/things/7" every 200ms within 20s until body.stauts == "shipped"`,
+			},
+			wantReason:   `call #2: GET URL/things/7: cel: evaluating "body.stauts == \"shipped\"": no such key: stauts`,
+			wantRequests: 2, wantUntraced: 1,
+		},
+		{
+			name:         "a poll interval below the limit",
+			steps:        []string{`When I poll GET "/things/7" every 50ms within 1s until status == 200`},
+			wantReason:   `call #1: poll GET /things/7: every 50ms must be at least 100ms and less than within 1s`,
+			wantRequests: 0,
+		},
+		{
 			name:  "(f) drive after trace",
 			steps: []string{post, `Then no span has status "ERROR"`, get},
 			wantReason: `scenario-init: drive-after-trace: step "I send GET \"/things/7\"": ` +
@@ -297,7 +352,8 @@ func TestChainMeta(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := newChainHarness(t, nil)
-			sr := runOneScenario(t, h.eng, chainScenario(tt.steps...))
+			clock := newFakeClock()
+			sr := runOneScenario(t, h.eng, chainScenario(tt.steps...), withClock(clock.now, clock.sleep))
 			if want := strings.ReplaceAll(tt.wantReason, "URL", h.url); want == "" {
 				if !sr.Pass {
 					t.Errorf("scenario failed: %q", sr.Reasons)
@@ -308,8 +364,8 @@ func TestChainMeta(t *testing.T) {
 			if got := h.requests.Load(); got != tt.wantRequests {
 				t.Errorf("the system under test received %d requests, want %d", got, tt.wantRequests)
 			}
-			if got := h.traced.Load(); got != tt.wantRequests { // every send is traced
-				t.Errorf("%d requests carried a run id, want %d", got, tt.wantRequests)
+			if got := h.traced.Load(); got != tt.wantRequests-tt.wantUntraced { // every send is traced
+				t.Errorf("%d requests carried a run id, want %d", got, tt.wantRequests-tt.wantUntraced)
 			}
 		})
 	}

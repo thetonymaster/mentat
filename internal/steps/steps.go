@@ -81,6 +81,10 @@ type world struct {
 	// vars are the values that `I save` steps took from responses. Like the rest of the
 	// world they end with the scenario.
 	vars map[string]string
+	// now and sleep are the clock of a poll; nil means the real one. sleep returns early,
+	// with an error, when its context ends.
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // Initializer binds the v1 grammar; results go to a discarded collector.
@@ -107,6 +111,25 @@ func InitializerWithCollector(eng *engine.Engine, col *report.Collector) (func(*
 // scenario happens to use the phrase: a defect in the extension surface must stop the
 // suite before any SUT is driven, not produce one mysterious red scenario.
 func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *report.Budget, abort context.CancelFunc) (func(*godog.ScenarioContext), error) {
+	return initializer(eng, col, budget, abort)
+}
+
+// initOption changes the world of each scenario before its first step. Tests use it.
+type initOption func(*world)
+
+// withClock replaces the clock of polls.
+func withClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) initOption {
+	return func(w *world) { w.now, w.sleep = now, sleep }
+}
+
+func (w *world) with(opts []initOption) *world {
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
+}
+
+func initializer(eng *engine.Engine, col *report.Collector, budget *report.Budget, abort context.CancelFunc, opts ...initOption) (func(*godog.ScenarioContext), error) {
 	// Phrases are resolved ONCE per initializer, not per scenario: the contributed
 	// set is a property of the engine, and re-resolving it per scenario would invite
 	// it to differ between them.
@@ -124,7 +147,7 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 	targets := eng.TargetModes()
 
 	return func(sc *godog.ScenarioContext) {
-		w := &world{eng: eng, col: col, budget: budget, abort: abort}
+		w := (&world{eng: eng, col: col, budget: budget, abort: abort}).with(opts)
 
 		// Registration is table-driven: registerSteps binds every pattern in the
 		// stepDefs metadata table (metadata.go), which is the single source of truth
@@ -180,28 +203,33 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 		})
 
 		sc.After(func(ctx context.Context, scenario *godog.Scenario, stepErr error) (context.Context, error) {
-			v := core.Verdict{Pass: stepErr == nil, Detail: w.lastDetail, Judge: w.lastJudge, Qualifiers: w.lastQualifiers}
-			if stepErr != nil {
-				v.Reasons = []string{redactHeaderValues(stepErr.Error(), scenario.Steps)}
-			}
-			// report.Derive is an observer and never fails a scenario (audit A8):
-			// a derivation problem yields a DerivationNote on the entry, not an
-			// error. The verdict comes only from stepErr, so the hook returns nil.
-			sr := report.Derive(scenario.Name, scenario.Uri, tagNames(scenario.Tags), v, w.evs, w.eng.Pricing())
-			w.col.Append(sr)
-			// Post-scenario judge budget (US6): account this scenario's completed judge
-			// cost. On a trip (or an unpriceable usage) abort the suite context so the
-			// next scenario starts no new judge call — in-flight votes already finished.
-			// The scenario verdict itself is untouched (the hook still returns nil): the
-			// budget gates SUBSEQUENT scenarios, it does not retroactively fail this one.
-			if w.budget != nil {
-				if err := w.budget.Add(sr); err != nil && w.abort != nil {
-					w.abort()
-				}
-			}
+			w.report(scenario, stepErr)
 			return ctx, nil
 		})
 	}, nil
+}
+
+// report records the scenario's result and charges its judge spend to the budget.
+func (w *world) report(scenario *godog.Scenario, stepErr error) {
+	v := core.Verdict{Pass: stepErr == nil, Detail: w.lastDetail, Judge: w.lastJudge, Qualifiers: w.lastQualifiers}
+	if stepErr != nil {
+		v.Reasons = []string{redactHeaderValues(stepErr.Error(), scenario.Steps)}
+	}
+	// report.Derive is an observer and never fails a scenario (audit A8):
+	// a derivation problem yields a DerivationNote on the entry, not an
+	// error. The verdict comes only from stepErr, so the hook returns nil.
+	sr := report.Derive(scenario.Name, scenario.Uri, tagNames(scenario.Tags), v, w.evs, w.eng.Pricing())
+	w.col.Append(sr)
+	// Post-scenario judge budget (US6): account this scenario's completed judge
+	// cost. On a trip (or an unpriceable usage) abort the suite context so the
+	// next scenario starts no new judge call — in-flight votes already finished.
+	// The scenario verdict itself is untouched (the hook still returns nil): the
+	// budget gates SUBSEQUENT scenarios, it does not retroactively fail this one.
+	if w.budget != nil {
+		if err := w.budget.Add(sr); err != nil && w.abort != nil {
+			w.abort()
+		}
+	}
 }
 
 // tagNames extracts the Name field from godog PickleTag slice.
@@ -220,7 +248,7 @@ func (w *world) target_(name string) error {
 	// A chain sends every request to the target it began on, so a later target step would
 	// be ignored by the sends and believed by the assertions.
 	if w.sess != nil {
-		return fmt.Errorf(`target %q: this scenario already sends its requests to %q; use one target step, before the first "I send" step`, name, w.target)
+		return fmt.Errorf(`target %q: this scenario already sends its requests to %q; use one target step, before the first request`, name, w.target)
 	}
 	w.target = name
 	return nil

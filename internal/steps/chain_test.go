@@ -63,6 +63,7 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 	const (
 		given = "Given the service target \"api\"\n"
 		post  = "When I send POST \"/things\"\n"
+		poll  = "When I poll GET \"/things/7\" every 100ms within 1s until status == 200\n"
 		run   = "When I run scenario \"x\"\n"
 		save  = "And I save \"id\" from body.id\n"
 		body  = "When I send the request with body:\n\"\"\"\n{}\n\"\"\"\n"
@@ -138,13 +139,31 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 		},
 		{
 			name: "target step after a send", edit: single, steps: given + post + "Given the service target \"web\"\n" + post,
-			wantReason:   `target "web": this scenario already sends its requests to "api"; use one target step, before the first "I send" step`,
+			wantReason:   `target "web": this scenario already sends its requests to "api"; use one target step, before the first request`,
 			wantRequests: 1,
 		},
 		{
 			name: "send after the trace was fetched", steps: given + post + "Then no span has status \"ERROR\"\n" + post,
 			wantReason:   `call #2: POST URL/things: engine: session already resolved`,
 			wantRequests: 1,
+		},
+		{
+			name: "poll after the trace was fetched", steps: given + post + "Then no span has status \"ERROR\"\n" + poll,
+			wantReason:   `call #2: GET URL/things/7: engine: session already resolved`,
+			wantRequests: 1,
+		},
+		{
+			name: "poll with a declared status", steps: given + "Given the next response has status 200\n" + poll,
+			wantReason: `call #1: poll GET /things/7: a poll does not take a declared status; put the expected status in its condition`,
+		},
+		{
+			name: "poll after an existing drive step", edit: single, steps: "Given the service target \"web\"\n" + run + given + poll,
+			wantReason:   `call #1: GET /things/7: an existing drive step cannot share a scenario with chain steps`,
+			wantRequests: 1,
+		},
+		{
+			name: "undefined name in a poll path", steps: given + "When I poll GET \"/things/{{id}}\" every 100ms within 1s until status == 200\n",
+			wantReason: `call #1: path part: {{id}} is not defined`,
 		},
 		{
 			name: "existing drive step on a base_url target", steps: given + run,
@@ -177,7 +196,7 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 		},
 		{
 			name: "save before any request", steps: given + save + post,
-			wantReason: `save "id" from body.id: no response yet; use an "I send" step first`,
+			wantReason: `save "id" from body.id: no response yet; use an "I send" or "I poll" step first`,
 		},
 		{
 			name: "save from an existing drive step", edit: single, steps: "Given the service target \"web\"\n" + run + save,
@@ -289,7 +308,19 @@ func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (
 		_, _ = io.WriteString(w, `{"path":"`+r.URL.Path+`"}`)
 	}))
 	t.Cleanup(srv.Close)
+	return worldOn(t, srv.URL, nil, resolves, tr, resolveErr), srv
+}
 
+// worldOn is chainWorld for a system under test at baseURL. edit, when not nil, changes the
+// target.
+func worldOn(t *testing.T, baseURL string, edit func(*config.Target), resolves int, tr *trace.Trace, resolveErr error) *world {
+	t.Helper()
+	target := config.Target{
+		Adapter: "http", HTTP: config.HTTP{BaseURL: baseURL, Headers: map[string]string{"X-A": "target"}}, MaxConcurrency: 1,
+	}
+	if edit != nil {
+		edit(&target)
+	}
 	ctrl := gomock.NewController(t)
 	cor := mocks.NewMockCorrelator(ctrl)
 	cor.EXPECT().Inject(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, spec *core.RunSpec) string {
@@ -301,14 +332,12 @@ func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (
 		OTLPEndpoint: "x",
 		Expectations: writeExpectation(t, "name: research-flow\nclauses:\n  - exists: \"gen_ai.operation.name=invoke_agent\"\n"),
 		Judge:        config.JudgeConfig{Backend: "fake-match"},
-		Targets: map[string]config.Target{"api": {
-			Adapter: "http", HTTP: config.HTTP{BaseURL: srv.URL, Headers: map[string]string{"X-A": "target"}}, MaxConcurrency: 1,
-		}},
+		Targets:      map[string]config.Target{"api": target},
 	}), mocks.NewMockTraceStore(ctrl), cor, append(fakeJudgeOpts(), withComparator("revenue-shape", &revenueShape{}))...)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
 	}
-	return &world{eng: eng, ctx: context.Background(), target: "api"}, srv
+	return &world{eng: eng, ctx: context.Background(), target: "api"}
 }
 
 // TestEveryAssertionInAChainFetchesTheTraceIffDeclared runs each assertion row twice after

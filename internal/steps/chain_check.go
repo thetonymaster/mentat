@@ -16,6 +16,8 @@ import (
 type ChainCEL interface {
 	// NeedsTrace reports whether expr reads anything computed from the trace.
 	NeedsTrace(expr string) (bool, error)
+	// CompilePoll reports why expr cannot be the condition of a poll, or nil.
+	CompilePoll(expr string) error
 	// CompileCapture reports why expr cannot be used to save a value, or nil.
 	CompileCapture(expr string) error
 	// Capture evaluates expr over a response and returns the value as text.
@@ -39,9 +41,11 @@ func chainCEL(eng PrecheckEngine) (celLookup, error) {
 
 // The chain steps whose text the rules read. They mirror the patterns of their stepDefs rows.
 var (
-	reSendPath = regexp.MustCompile(`^I send (?:GET|POST|PUT|PATCH|DELETE) "([^"]+)"`)
-	reHeader   = regexp.MustCompile(`^the next request has header "([^"]+)" set to "([^"]*)"$`)
-	reSave     = regexp.MustCompile(`^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`)
+	reRequestPath = regexp.MustCompile(`^I (?:send|poll) (?:GET|POST|PUT|PATCH|DELETE) "([^"]+)"`)
+	rePoll        = regexp.MustCompile(`^I poll (?:GET|POST|PUT|PATCH|DELETE) "[^"]+" every \S+ within \S+ until (.+)$`)
+	reHeader      = regexp.MustCompile(`^the next request has header "([^"]+)" set to "([^"]*)"$`)
+	reStatus      = regexp.MustCompile(`^the next response has status \d{3}$`)
+	reSave        = regexp.MustCompile(`^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`)
 )
 
 // chainGroup is the group of the chain rows in stepDefs. A scenario with a step of this
@@ -82,6 +86,15 @@ func (b boundStep) isChain() bool { return b.def.group == chainGroup }
 
 // drives reports whether the step sends something to the target.
 func (b boundStep) drives() bool { return b.def.effect == effectDrive }
+
+// pollCondition returns the condition of a poll step.
+func (b boundStep) pollCondition() (string, bool) {
+	m := rePoll.FindStringSubmatch(b.Text)
+	if b.unknown || m == nil {
+		return "", false
+	}
+	return m[1], true
+}
 
 // target returns the target that a target step selects.
 func (b boundStep) target() (string, bool) {
@@ -134,7 +147,7 @@ func ChainFindings(pats StepPatterns, tags []*messages.PickleTag, steps []*messa
 		chainTargetFindings(bound, src, targets),
 		chainOrderFindings(bound, src, cel),
 		savedValueFindings(bound, src, cel),
-		unusedSetupFindings(bound, src),
+		setupFindings(bound, src),
 	)
 }
 
@@ -220,30 +233,33 @@ func chainTargetProblem(name string, targets map[string]engine.TargetMode) strin
 
 // chainOrderFindings walks the scenario as the runner would. The trace is fetched by the
 // first assertion that reads it, so a request must come before that assertion and none may
-// follow it.
+// follow it. A poll is a request like the others, except that it leaves nothing in the trace.
 func chainOrderFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
 	var out []Finding
 	var reader *boundStep // the first assertion that read a trace
-	driven, unsure := false, false
+	driven, traced, unsure := false, false, false
 	for i, st := range steps {
 		switch {
 		case st.unknown:
 			unsure = true // it may be the send that a later assertion needs
 		case st.drives() && !st.isChain():
-			driven = true
+			driven, traced = true, true
 			out = append(out, st.finding(src, "chain-mixed-steps", "%v", errMixedDrive))
 		case st.drives():
-			driven = true
+			_, polls := st.pollCondition()
+			driven, traced = true, traced || !polls
 			if reader != nil {
 				out = append(out, st.finding(src, "drive-after-trace",
 					"sends a request after step %q read the trace", reader.Text))
 			}
-		case !st.readsTrace(cel):
-		case driven && reader == nil:
-			reader = &steps[i]
-		case !driven && !unsure:
-			out = append(out, st.finding(src, "trace-without-traced-call",
-				`reads the trace, but no earlier "I send" step made a traced call`))
+		case st.readsTrace(cel):
+			if driven && reader == nil {
+				reader = &steps[i]
+			}
+			if !traced && !unsure {
+				out = append(out, st.finding(src, "trace-without-traced-call",
+					`reads the trace, but no earlier "I send" step made a traced call`))
+			}
 		}
 	}
 	return out
@@ -260,7 +276,7 @@ func (b boundStep) templates() []template {
 	if m := reHeader.FindStringSubmatch(b.Text); m != nil {
 		return []template{{partHeader, m[2]}}
 	}
-	m := reSendPath.FindStringSubmatch(b.Text)
+	m := reRequestPath.FindStringSubmatch(b.Text)
 	if m == nil {
 		return nil
 	}
@@ -280,9 +296,9 @@ func (b boundStep) save() (name, expr string, ok bool) {
 	return m[1], m[2], true
 }
 
-// savedValueFindings checks the steps that save values and the requests that use them. An
-// expression is CEL, so it is not scanned for placeholders. One that is refused still
-// defines its name: the uses of it are not further mistakes.
+// savedValueFindings checks the steps that save values, the requests that use them, and the
+// expressions of both. An expression is CEL, so it is not scanned for placeholders. One that
+// is refused still defines its name: the uses of it are not further mistakes.
 func savedValueFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
 	var out []Finding
 	saved := map[string]bool{}
@@ -302,6 +318,11 @@ func savedValueFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
 		for _, tpl := range st.templates() {
 			out = append(out, placeholderFindings(st, src, tpl, func(name string) bool { return saved[name] || unsure })...)
 		}
+		if cond, ok := st.pollCondition(); ok {
+			if err := cel.CompilePoll(cond); err != nil {
+				out = append(out, st.finding(src, "bad-cel", "%v", err))
+			}
+		}
 	}
 	return out
 }
@@ -319,19 +340,29 @@ func placeholderFindings(st boundStep, src Source, tpl template, defined func(st
 	return out
 }
 
-// unusedSetupFindings reports the setup steps that no send consumes. Only other setup steps
-// may stand between the two.
-func unusedSetupFindings(steps []boundStep, src Source) []Finding {
+// setupFindings reports the setup steps that no request consumes, and a declared status that
+// a poll would. Only other setup steps may stand between the two.
+func setupFindings(steps []boundStep, src Source) []Finding {
+	const unusedSetup = `no "I send" or "I poll" step follows it`
 	var out []Finding
 	for i, st := range steps {
 		if !st.isChain() || st.def.effect != effectSetup {
 			continue
 		}
 		next := slices.IndexFunc(steps[i:], func(s boundStep) bool { return s.unknown || s.def.effect != effectSetup })
-		if next >= 0 && (steps[i+next].unknown || steps[i+next].isChain() && steps[i+next].drives()) {
+		if next < 0 {
+			out = append(out, st.finding(src, "unused-request-setup", unusedSetup))
 			continue
 		}
-		out = append(out, st.finding(src, "unused-request-setup", `no "I send" or "I poll" step follows it`))
+		consumer := steps[i+next]
+		_, polls := consumer.pollCondition()
+		switch {
+		case consumer.unknown: // it may be the send
+		case !consumer.isChain() || !consumer.drives():
+			out = append(out, st.finding(src, "unused-request-setup", unusedSetup))
+		case polls && reStatus.MatchString(st.Text):
+			out = append(out, st.finding(src, "status-on-poll", "%v", errStatusOnPoll))
+		}
 	}
 	return out
 }

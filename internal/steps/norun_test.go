@@ -50,12 +50,12 @@ func noRunEngine(t *testing.T) *engine.Engine {
 
 // runOneScenario runs a single-scenario feature through the real initializer and
 // returns the ScenarioResult it collected. Strict matches mentat.Run.
-func runOneScenario(t *testing.T, eng *engine.Engine, feature string) result.ScenarioResult {
+func runOneScenario(t *testing.T, eng *engine.Engine, feature string, opts ...initOption) result.ScenarioResult {
 	t.Helper()
 	col := report.NewCollector()
 	var out bytes.Buffer
 	suite := godog.TestSuite{
-		ScenarioInitializer: mustInit(InitializerWithCollector(eng, col)),
+		ScenarioInitializer: mustInit(initializer(eng, col, nil, nil, opts...)),
 		Options: &godog.Options{
 			Format:          "pretty",
 			Output:          &out,
@@ -346,7 +346,7 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 				t.Errorf("a Drive row must be marked effectDrive or effectSetup")
 			}
 			// By pattern, not by group: the Chain group may hold assertions.
-			if strings.HasPrefix(sd.pattern, "^I send ") && sd.effect == effectAssert {
+			if (strings.HasPrefix(sd.pattern, "^I send ") || strings.HasPrefix(sd.pattern, "^I poll ")) && sd.effect == effectAssert {
 				t.Errorf("a step that sends a request must not be an assertion")
 			}
 		})

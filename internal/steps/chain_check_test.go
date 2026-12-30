@@ -102,9 +102,11 @@ func TestChainFindings(t *testing.T) {
 		phrase   = `Then the revenue floor is 4 USD`
 		unbound  = `When I do something unknown`
 		saveID   = `And I save "id" from body.id`
+		poll     = `When I poll GET "/p" every 1s within 9s until status == 200`
 
 		redacted = `"the next request has header \"Authorization\" set to \"<redacted>\""`
 		sendQ    = `"I send GET \"/a\""`
+		pollQ    = `"I poll GET \"/p\" every 1s within 9s until status == 200"`
 		noErrQ   = `"no span has status \"ERROR\""`
 	)
 	satisfies := func(expr string) string { return `Then the run satisfies "` + expr + `"` }
@@ -121,7 +123,10 @@ func TestChainFindings(t *testing.T) {
 		{name: "valid chain without config", steps: []string{given, header, send, noErrors}, noConfig: true},
 		{name: "valid scenario without chain steps", tag: "@runs(3)", steps: []string{`Given the service target "web"`, body, noErrors}},
 
+		{name: "valid chain with polls", steps: []string{given, header, poll, saveID, is200, `When I send GET "/a/{{id}}"`, `When I poll GET "/a/{{id}}" every 1s within 9s until body.m == "{{ready}}"`, noErrors}},
+
 		// chain-target
+		{name: "no target before a poll", steps: []string{poll}, want: []string{`4 chain-target: step ` + pollQ + `: no target step before the first chain step`}},
 		{name: "no target", steps: []string{send, sendDoc}, want: []string{`4 chain-target: step ` + sendQ + `: no target step before the first chain step`}},
 		{name: "no target, setup step first", steps: []string{header, send}, want: []string{`4 chain-target: step ` + redacted + `: no target step before the first chain step`}},
 		{name: "target after the first chain step", steps: []string{send, given}, want: []string{`4 chain-target: step ` + sendQ + `: no target step before the first chain step`}},
@@ -193,6 +198,10 @@ func TestChainFindings(t *testing.T) {
 			name: "send after the runs satisfy", steps: []string{given, send, `Then the runs satisfy "true"`, send},
 			want: []string{`7 drive-after-trace: step ` + sendQ + `: sends a request after step "the runs satisfy \"true\"" read the trace`},
 		},
+		{
+			name: "poll after a trace assertion", steps: []string{given, send, noErrors, poll},
+			want: []string{`7 drive-after-trace: step ` + pollQ + `: sends a request after step ` + noErrQ + ` read the trace`},
+		},
 		{name: "send after expressions that read the response", steps: []string{given, send, satisfies("status == 200"), satisfiesDoc("status == 200"), send}},
 		{name: "send after an expression that does not compile", steps: []string{given, send, satisfies("errors =="), send}},
 		{name: "send after an expression without its docstring", steps: []string{given, send, "Then the run satisfies:", send}},
@@ -202,6 +211,15 @@ func TestChainFindings(t *testing.T) {
 			name: "trace assertion before the first send", steps: []string{given, noErrors, send},
 			want: []string{`5 trace-without-traced-call: step ` + noErrQ + `: reads the trace, but no earlier "I send" step made a traced call`},
 		},
+		{
+			name: "trace assertion after polls only", steps: []string{given, poll, poll, noErrors, send, satisfies("errors == 0")},
+			want: []string{
+				`7 trace-without-traced-call: step ` + noErrQ + `: reads the trace, but no earlier "I send" step made a traced call`,
+				`8 drive-after-trace: step ` + sendQ + `: sends a request after step ` + noErrQ + ` read the trace`,
+			},
+		},
+		{name: "an unbound step after a poll may be the send", steps: []string{given, poll, unbound, noErrors}},
+		{name: "response checks after polls only", steps: []string{given, poll, is200, satisfies("status == 200")}},
 		{name: "response check before the first send is another check's finding", steps: []string{given, is200, send}},
 		{name: "an unbound step may be the send", steps: []string{given, header, unbound, noErrors, send}},
 
@@ -224,6 +242,16 @@ func TestChainFindings(t *testing.T) {
 				`5 unused-request-setup: step ` + redacted + `: no "I send" or "I poll" step follows it`,
 			},
 		},
+
+		// status-on-poll
+		{
+			name: "status step before a poll", steps: []string{given, status, header, poll, header, status, poll, status, send},
+			want: []string{
+				`5 status-on-poll: step "the next response has status 201": a poll does not take a declared status; put the expected status in its condition`,
+				`9 status-on-poll: step "the next response has status 201": a poll does not take a declared status; put the expected status in its condition`,
+			},
+		},
+		{name: "status step before a step that may not be a poll", steps: []string{given, status, unbound, poll}},
 
 		// undefined-var
 		{
@@ -254,6 +282,13 @@ func TestChainFindings(t *testing.T) {
 			name: "names are case-sensitive", steps: []string{given, send, `And I save "orderId" from body.id`, `When I send GET "/a/{{orderid}}"`},
 			want: []string{`7 undefined-var: step "I send GET \"/a/{{orderid}}\"": uses {{orderid}} before any "I save" step defines it`},
 		},
+		{
+			name: "names and placeholders of a poll path", steps: []string{given, `When I poll GET "/a/{{id}}/{{x" every 1s within 9s until body.m == "{{ready}}" && "{{" != "}}"`},
+			want: []string{
+				`5 undefined-var: step "I poll GET \"/a/{{id}}/{{x\" every 1s within 9s until body.m == \"{{ready}}\" && \"{{\" != \"}}\"": uses {{id}} before any "I save" step defines it`,
+				`5 bad-placeholder: step "I poll GET \"/a/{{id}}/{{x\" every 1s within 9s until body.m == \"{{ready}}\" && \"{{\" != \"}}\"": "{{x" does not start a {{name}} placeholder`,
+			},
+		},
 		{name: "an unbound step may be the save", steps: []string{given, send, `And I save "id" form body.id`, `When I send GET "/a/{{id}}"`}},
 		{name: "assertions and expressions are not scanned", steps: []string{given, send, `Then the result contains "{{nope}}"`, `And I save "a" from body["{{nope}}"]`, satisfies("answer == '{{'")}},
 		{name: "scenario without chain steps is not scanned", steps: []string{`Given the service target "web"`, "When I send the request with body:\n\"\"\"\n{{nope}} {{\n\"\"\"", noErrors}},
@@ -279,6 +314,18 @@ func TestChainFindings(t *testing.T) {
 			want: []string{
 				`6 bad-cel: step "I save \"id\" from body.id + \"x\"": capture must be a selection such as body.items[0].id`,
 				`7 bad-cel: step "I save \"n\" from tokens": references trace variable "tokens"`,
+			},
+		},
+		{
+			name: "expressions that cannot end a poll",
+			steps: []string{
+				given, `When I poll GET "/p" every 1s within 9s until body.id`, `When I poll GET "/p" every 1s within 9s until errors == 0`,
+				`When I poll GET "/p" every 1s within 9s until status == 200 until true`,
+			},
+			want: []string{
+				`5 bad-cel: step "I poll GET \"/p\" every 1s within 9s until body.id": cel: expression "body.id" must evaluate to bool, got dyn`,
+				`6 bad-cel: step "I poll GET \"/p\" every 1s within 9s until errors == 0": references trace variable "errors"`,
+				"7 bad-cel: step \"I poll GET \\\"/p\\\" every 1s within 9s until status == 200 until true\": cel: compiling \"status == 200 until true\": ERROR: <input>:1:15: Syntax error: mismatched input 'until' expecting <EOF>\n | status == 200 until true\n | ..............^",
 			},
 		},
 		{name: "a save after the trace was read", steps: []string{given, send, noErrors, saveID}},
@@ -435,6 +482,7 @@ func TestChainMistakesStopTheRunFirst(t *testing.T) {
 	const (
 		given    = "Given the service target \"api\"\n"
 		post     = "When I send POST \"/things\"\n"
+		poll     = "When I poll GET \"/things/7\" every 100ms within 1s until "
 		run      = "When I run scenario \"x\"\n"
 		noErrors = "Then no span has status \"ERROR\"\n"
 	)
@@ -450,6 +498,11 @@ func TestChainMistakesStopTheRunFirst(t *testing.T) {
 		{class: "unused-request-setup", steps: given + post + "Given the next response has status 201\n"},
 		{class: "undefined-var", steps: given + post + "When I send GET \"/things/{{id}}\"\n"},
 		{class: "bad-placeholder", steps: given + post + "When I send GET \"/things/{{id\"\n"},
+		{class: "status-on-poll", steps: given + "Given the next response has status 200\n" + poll + "status == 200\n"},
+		{class: "trace-without-traced-call", steps: given + poll + "status == 200\n" + noErrors},
+		{class: "drive-after-trace", steps: given + post + noErrors + poll + "status == 200\n"},
+		{class: "bad-cel", steps: given + post + poll + "tokens > 1\n"},
+		{class: "bad-cel", steps: given + post + poll + "status\n"},
 		{class: "bad-cel", steps: given + post + "And I save \"n\" from size(bodyText)\n"},
 	}
 	for _, tt := range tests {

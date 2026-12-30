@@ -82,16 +82,9 @@ func (w *world) send(method, path, body string) error {
 func (w *world) call(method, path, body string) (core.Output, error) {
 	headers, declared := w.pendingHeaders, w.pendingStatus
 	w.pendingHeaders, w.pendingStatus = nil, 0
-	if err := w.beginChain(); err != nil {
-		return core.Output{}, fmt.Errorf("%s %s: %w", method, path, err)
-	}
-	req, err := w.request(method, path, body, headers)
+	req, url, err := w.prepare(method, path, body, headers)
 	if err != nil {
 		return core.Output{}, err
-	}
-	url, err := w.sess.URL(req.Path)
-	if err != nil {
-		return core.Output{}, fmt.Errorf("%s %s: %w", method, req.Path, err)
 	}
 	out, err := w.sess.Call(w.ctx, req)
 	if err != nil {
@@ -100,11 +93,27 @@ func (w *world) call(method, path, body string) (core.Output, error) {
 	switch {
 	case declared != 0 && out.Status != declared:
 		return out, fmt.Errorf("%s %s returned %d, expected %d", method, url, out.Status, declared)
-	case declared == 0 && (out.Status < 200 || out.Status > 299):
+	case declared == 0 && !is2xx(out.Status):
 		return out, fmt.Errorf(`%s %s returned %d, expected 2xx; declare it with "the next response has status %d"`,
 			method, url, out.Status, out.Status)
 	}
 	return out, nil
+}
+
+// prepare begins the session on first use, and returns the request to send and its address.
+func (w *world) prepare(method, path, body string, headers map[string]string) (engine.Request, string, error) {
+	if err := w.beginChain(); err != nil {
+		return engine.Request{}, "", fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	req, err := w.request(method, path, body, headers)
+	if err != nil {
+		return engine.Request{}, "", err
+	}
+	url, err := w.sess.URL(req.Path)
+	if err != nil {
+		return engine.Request{}, "", fmt.Errorf("%s %s: %w", method, req.Path, err)
+	}
+	return req, url, nil
 }
 
 // request fills the saved values into a request.
@@ -135,7 +144,7 @@ func (w *world) request(method, path, body string, headers map[string]string) (e
 func (w *world) capture(name, expr string) error {
 	switch {
 	case len(w.evs) == 0:
-		return fmt.Errorf(`save %q from %s: no response yet; use an "I send" step first`, name, expr)
+		return fmt.Errorf(`save %q from %s: no response yet; use an "I send" or "I poll" step first`, name, expr)
 	case w.sess == nil: // the response came from an existing drive step
 		return fmt.Errorf("save %q from %s: %w", name, expr, errMixedDrive)
 	}
