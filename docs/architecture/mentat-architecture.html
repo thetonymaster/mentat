@@ -228,8 +228,8 @@
         <div class="n-desc">Drives MCP-exposed agents.</div>
       </div>
       <div class="node lev" data-phase="5b" data-path="msvc">
-        <div class="n-name">tracetest adapter <span class="badge b-p5">P5</span> <span class="badge b-lev">opt</span></div>
-        <div class="n-desc">Shell out to <code>tracetest run</code> for teams already invested in it. Convenience, not required.</div>
+        <div class="n-name">tracetest adapter (dropped, see spec 018) <span class="badge b-p5">P5</span> <span class="badge b-lev">opt</span></div>
+        <div class="n-desc">Dropped. Spec 018 adopts Tracetest's lesson instead: assertions error when their instrumentation is absent.</div>
       </div>
       <div class="note">All adapters: inject correlation, return <code>{TraceID, Output}</code>.</div>
     </div>
@@ -382,7 +382,7 @@
         <span class="chip">http: · P2</span>
         <span class="chip">grpc: · P5</span>
         <span class="chip">mcp: · P5</span>
-        <span class="chip">tracetest: · P5</span>
+        <span class="chip">tracetest: · dropped (018)</span>
         <span class="chip plugin">＋ your adapter</span>
       </div>
       <div class="reg"><b>RegisterDriver</b>(scheme, factory)</div>
@@ -457,7 +457,7 @@
     <div class="phase" data-phasecard="4"><h3><span class="badge b-p4">P4</span> Semantic</h3>
       <ul><li><b>LLM-judge</b> result matcher (Claude)</li><li>pluggable <code>Judge</code></li><li><code>@runs(N)</code> non-determinism</li><li>pass policy: all / majority</li></ul></div>
     <div class="phase" data-phasecard="5"><h3><span class="badge b-p5">P5</span> Breadth</h3>
-      <ul><li><b>grpc / mcp</b> adapters</li><li>optional <b>tracetest</b> adapter</li><li>wider SUT coverage</li></ul></div>
+      <ul><li><b>grpc / mcp</b> adapters</li><li>wider SUT coverage</li></ul></div>
   </div>
 
   <!-- ============ LEGEND ============ -->
