@@ -58,7 +58,8 @@ reviewed against the [constitution](../constitution.md).
    success. Wrap the underlying cause with `%w` and name the concrete failure and
    the value involved: `fmt.Errorf("kafkaecho: publish run %q: %w", spec.RunID, err)`.
    A missing required input (e.g. an empty `spec.RunID`) is a hard error, not a
-   guess.
+   guess. (The `http` adapter is the exception for the run id; see
+   [Chain steps](#chain-steps).)
 
 3. **Return a populated `Output`.** Comparators read `Evidence.Output` only
    (Constitution I). Fill `Output.Answer` with the extracted result the behaviour
@@ -68,6 +69,17 @@ reviewed against the [constitution](../constitution.md).
 
 4. **Honour `ctx`.** Stop work when the context is cancelled — the engine bounds
    each run with the scenario/budget deadline and cancels on interruption.
+
+## Chain steps
+
+The chain steps (`I send …`, `I poll …`) drive the driver registered for the `http`
+adapter, once per call: each send is one `Run`, and so is each attempt of a poll. The
+sends of a scenario all carry the same `spec.RunID`.
+
+An empty `spec.RunID` means that the call **must carry no correlation**: send the request
+without a run id, in baggage or anywhere else, and do not treat it as an error. Poll
+attempts are such calls. Their number depends on timing, so their spans must never join
+the run's trace. `spec.Tags` is empty too.
 
 ## Registration
 

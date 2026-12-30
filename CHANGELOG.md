@@ -29,17 +29,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     scenario, escaped for that place. The expression is CEL and may only select, as in
     `body.items[0].id`. Integers keep every digit; a missing key, null, a list, a map or a
     number that is not an exact 64-bit integer is an error.
+  - `I poll GET "/things/{{id}}" every 200ms within 20s until body.status == "shipped"`
+    repeats a request until its response meets a CEL condition, and later checks judge that
+    response. The interval is at least 100ms and shorter than the time limit. A non-2xx
+    response that the condition cannot read is tried again; such a 2xx response, or a request
+    that gets no response, fails at once. Running out of time fails the scenario with the
+    number of attempts, the statuses seen and the last response. The attempts carry no run
+    id, so they are never part of the trace.
   - A chain is refused on a target that is not HTTP, has no `base_url`, or is in `strict`
     completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
     that also uses an existing drive step. An existing drive step on a `base_url` target
     is an error.
   - `mentat validate` and `mentat.Validate` check chains, and a run fails a scenario with
     the same message before it sends anything. The finding classes are `chain-target`,
-    `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send after an assertion that
-    reads the trace), `trace-without-traced-call`, `unused-request-setup` (a header or
-    status step that no send follows), `legacy-step-on-base-url`, `undefined-var` (a
+    `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send or a poll after an
+    assertion that reads the trace), `trace-without-traced-call`, `unused-request-setup` (a header or
+    status step that no send or poll follows), `status-on-poll` (a declared status before a
+    poll), `legacy-step-on-base-url`, `undefined-var` (a
     `{{name}}` that no earlier step saved), `bad-placeholder` and, for the expression of a
-    save, `bad-cel`.
+    save or a poll, `bad-cel`.
   - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
     error at load.
   - An HTTP target with neither key now fails with `http.url (one endpoint) or
