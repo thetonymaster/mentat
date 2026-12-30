@@ -323,8 +323,9 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 			}
 			w := &world{eng: eng, ctx: context.Background(), target: target}
 			if sd.group == "Chain" {
-				if err := runExample(t, sd, w); err != nil {
-					t.Errorf("the row's example failed: %v", err)
+				// An assertion has nothing to judge here, so its example must fail.
+				if err := runExample(t, sd, w); (err != nil) != (sd.effect == effectAssert) {
+					t.Errorf("the row's example returned %v", err)
 				}
 			} else {
 				probeHandler(t, sd.handler(w), file)

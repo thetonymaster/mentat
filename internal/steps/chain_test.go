@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -63,6 +64,7 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 		given = "Given the service target \"api\"\n"
 		post  = "When I send POST \"/things\"\n"
 		run   = "When I run scenario \"x\"\n"
+		save  = "And I save \"id\" from body.id\n"
 		body  = "When I send the request with body:\n\"\"\"\n{}\n\"\"\"\n"
 	)
 	chain := func(edit func(*config.Target)) func(*config.Config) {
@@ -157,17 +159,40 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 			wantReason: `call #1: GET things: engine: path "things" must start with "/"`,
 		},
 		{
-			name: "placeholder in a path", steps: given + "When I send GET \"/things/{{id}}?a=1\"\n",
-			wantReason: `call #1: path part: "{{id}}": {{name}} placeholders are not supported yet`,
+			name: "undefined name in a path", steps: given + "When I send GET \"/things/{{id}}?a=1\"\n",
+			wantReason: `call #1: path part: {{id}} is not defined`,
 		},
 		{
-			name:       "placeholder in a body",
+			name:       "undefined name in a body",
 			steps:      given + "When I send POST \"/things\" with body:\n\"\"\"\n{\"id\": \"{{id}}\"}\n\"\"\"\n",
-			wantReason: `call #1: body part: "{{id}}": {{name}} placeholders are not supported yet`,
+			wantReason: `call #1: body part: {{id}} is not defined`,
 		},
 		{
-			name: "unclosed placeholder", steps: given + "When I send GET \"/things/{{id\"\n",
-			wantReason: `call #1: path part: "{{id": {{name}} placeholders are not supported yet`,
+			name: "undefined name in a header", steps: given + "Given the next request has header \"X-Key\" set to \"{{id}}\"\n" + post,
+			wantReason: `call #1: header part: {{id}} is not defined`,
+		},
+		{
+			name: "malformed placeholder", steps: given + "When I send GET \"/things/{{id\"\n",
+			wantReason: `call #1: path part: "{{id" does not start a {{name}} placeholder`,
+		},
+		{
+			name: "save before any request", steps: given + save + post,
+			wantReason: `save "id" from body.id: no response yet; use an "I send" step first`,
+		},
+		{
+			name: "save from an existing drive step", edit: single, steps: "Given the service target \"web\"\n" + run + save,
+			wantReason:   `save "id" from body.id: an existing drive step cannot share a scenario with chain steps`,
+			wantRequests: 1,
+		},
+		{
+			name: "save a computed value", steps: given + post + "And I save \"id\" from status + 1\n" + post,
+			wantReason:   `call #1: save "id" from status + 1: capture must be a selection such as body.items[0].id`,
+			wantRequests: 1,
+		},
+		{
+			name: "save a trace variable", steps: given + post + "And I save \"id\" from tokens\n" + post,
+			wantReason:   `call #1: save "id" from tokens: references trace variable "tokens"`,
+			wantRequests: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -188,9 +213,46 @@ func TestChainIsRefusedAtRunTime(t *testing.T) {
 	}
 }
 
+// TestCaptureKeepsTheLatestValue covers what a capture leaves behind: the value of its last
+// use, and nothing when it fails.
+func TestCaptureKeepsTheLatestValue(t *testing.T) {
+	t.Parallel()
+	w, _ := chainWorld(t, 0, nil, nil)
+	send := func(path string) {
+		t.Helper()
+		if err := w.sendRequest("GET", path); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+	}
+	want := func(vars map[string]string) {
+		t.Helper()
+		if !maps.Equal(w.vars, vars) {
+			t.Errorf("saved values = %q, want %q", w.vars, vars)
+		}
+	}
+	send("/a")
+	if err := errors.Join(w.capture("p", "body.path"), w.capture("s", "status")); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	want(map[string]string{"p": "/a", "s": "200"})
+	send("/b")
+	if err := w.capture("p", "body.path"); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	want(map[string]string{"p": "/b", "s": "200"})
+	const wantErr = `call #2: save "p" from body.nope: cel: evaluating "body.nope": no such key: nope`
+	if err := w.capture("p", "body.nope"); err == nil || err.Error() != wantErr {
+		t.Errorf("error = %v, want %q", err, wantErr)
+	}
+	want(map[string]string{"p": "/b", "s": "200"})
+	if w.ev.Failed || w.calls != 2 {
+		t.Errorf("a failed capture changed the run: Failed = %v, calls = %d", w.ev.Failed, w.calls)
+	}
+}
+
 // chainWorld returns a world on target "api", whose system under test answers "/missing"
-// with 404, "/headers" with the headers it got and anything else with 200, and a correlator that must be
-// asked for exactly resolves traces. The target sends the header "X-A: target".
+// with 404, "/headers" with the headers it got, "/things/7" with an id and anything else with its own
+// path, and a correlator that must be asked for exactly resolves traces. The target sends the header "X-A: target".
 func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (*world, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +261,9 @@ func chainWorld(t *testing.T, resolves int, tr *trace.Trace, resolveErr error) (
 			w.WriteHeader(http.StatusNotFound)
 		case "/headers":
 			_ = r.Header.Write(w)
+			return
+		case "/things/7": // what the example of the capture row reads
+			_, _ = io.WriteString(w, `{"id":7}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"path":"`+r.URL.Path+`"}`)
@@ -621,14 +686,24 @@ func TestHeaderValuesNeverAppearInErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name          string
-		header, value string // value holds "s3cret"
+		header, value string // the value, once substituted, holds "s3cret"
 		path          string // empty means "/a"
 		want          string // "URL" stands for the server's address
 	}{
 		{name: "LF", header: "x-key", value: "s3cret\nX-B: b", want: `call #1: header "X-Key": value contains a line break`},
 		{name: "CR", header: "X-Key", value: "s3cret\rX-B: b", want: `call #1: header "X-Key": value contains a line break`},
-		{name: "placeholder", header: "X-Key", value: "{{s3cret}}", want: `call #1: header "X-Key": {{name}} placeholders are not supported yet`},
-		{name: "unclosed placeholder", header: "X-Key", value: "{{s3cret", want: `call #1: header "X-Key": {{name}} placeholders are not supported yet`},
+		{name: "undefined name", header: "X-Key", value: "s3cret{{nope}}", want: `call #1: header part: {{nope}} is not defined`},
+		{name: "malformed placeholder", header: "X-Key", value: "{{s3cret", want: `call #1: header part: "{{" does not start a {{name}} placeholder`},
+		{name: "saved value with a line break", header: "X-Key", value: "Bearer {{lines}}", want: `call #1: header "X-Key": value contains a line break`},
+		{
+			name: "saved value the transport refuses", header: "X-Key", value: "{{nul}}",
+			want: `call #1: GET URL/a: engine: call GET URL/a: http: GET URL/a for run "r": Get "URL/a": net/http: invalid header field value for "X-Key"`,
+		},
+		{name: "saved value in a reserved header", header: "baggage", value: "{{plain}}", want: `call #1: GET URL/a: engine: request header "Baggage" is reserved for correlation`},
+		{
+			name: "saved value and the status rule", header: "X-Key", value: "{{plain}}", path: "/missing",
+			want: `call #1: GET URL/missing returned 404, expected 2xx; declare it with "the next response has status 404"`,
+		},
 		{name: "reserved", header: "baggage", value: "s3cret", want: `call #1: GET URL/a: engine: request header "Baggage" is reserved for correlation`},
 		{
 			name: "managed by the client", header: "host", value: "s3cret",
@@ -652,6 +727,7 @@ func TestHeaderValuesNeverAppearInErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			w, srv := chainWorld(t, 0, nil, nil)
+			w.vars = map[string]string{"lines": "s3cret\r\nX-B: b", "nul": "s3cret\x00", "plain": "s3cret"}
 			if err := w.queueHeader(tt.header, tt.value); err != nil {
 				t.Fatalf("queueHeader: %v", err)
 			}

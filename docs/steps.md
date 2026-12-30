@@ -412,6 +412,14 @@ Declares the exact status the next response must have, in place of the 2xx rule.
 And the next response has status 201
 ```
 
+#### `^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`
+
+Saves a string, an integer or a boolean from the latest response, for later requests of the scenario to use as {{name}} in a path, query, header value or JSON body. The CEL expression selects from status, exitCode, body, bodyText or answer, as in body.items[0].id. Saving a name again replaces its value. Errors and logs show saved values unmasked, except in headers.
+
+```gherkin
+And I save "id" from body.id
+```
+
 ### Extend
 
 #### `^the "([^"]+)" comparator is satisfied by:$`

@@ -78,6 +78,9 @@ type world struct {
 	// pendingStatus declares nothing.
 	pendingHeaders map[string]string
 	pendingStatus  int
+	// vars are the values that `I save` steps took from responses. Like the rest of the
+	// world they end with the scenario.
+	vars map[string]string
 }
 
 // Initializer binds the v1 grammar; results go to a discarded collector.

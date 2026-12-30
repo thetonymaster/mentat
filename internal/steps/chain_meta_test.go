@@ -109,6 +109,8 @@ func newChainHarness(t *testing.T, edit func(*config.Config), opts ...engine.Opt
 			_, _ = io.WriteString(w, `{"status":"shipped"}`)
 		case "GET /headers":
 			_ = r.Header.Write(w)
+		case "GET /search":
+			_, _ = io.WriteString(w, r.URL.RawQuery)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -221,6 +223,48 @@ func TestChainMeta(t *testing.T) {
 			steps:        []string{`When I send GET "missing"`, `Then the result equals ""`},
 			wantReason:   `call #1: GET missing: engine: path "missing" must start with "/"`,
 			wantRequests: 0,
+		},
+		{
+			name: "a saved value in a path, a query, a header and a body",
+			steps: []string{
+				`When I send POST "/things" with body:`, `"""`,
+				`{"id": 7, "big": 9007199254740993, "text": "a&b \"c\""}`, `"""`,
+				`And I save "id" from body.id`, `And I save "big" from body["big"]`, `And I save "text" from body.text`,
+				`When I send GET "/things/{{id}}"`, `Then the result contains "shipped"`,
+				`When I send GET "/search?q={{text}}&n={{big}}"`, `Then the result equals "q=a%26b+%22c%22&n=9007199254740993"`,
+				`Given the next request has header "X-Key" set to "k-{{big}}"`, `When I send GET "/headers"`,
+				`Then the result contains "X-Key: k-9007199254740993"`,
+				`When I send POST "/things" with body:`, `"""`, `{"n":{{big}},"t":"{{text}}"}`, `"""`,
+				`Then the result matches regex "^{.n.:9007199254740993,.t.:.a&b ..c...}$"`,
+				`And exactly 2 spans match "span.name=POST /things"`,
+				`And a span matching "span.name=GET /things/7" exists`,
+			},
+			wantRequests: 5,
+		},
+		{
+			name: "saving a name twice keeps the latest value",
+			steps: []string{
+				post, `And I save "v" from status`, get, `And I save "v" from body.status`, `When I send GET "/search?v={{v}}"`,
+				`Then the result equals "v=shipped"`,
+			},
+			wantRequests: 3,
+		},
+		{
+			name:         "a save after the trace was read",
+			steps:        []string{get, `Then no span has status "ERROR"`, `And I save "s" from body.status`},
+			wantRequests: 1,
+		},
+		{
+			name:         "a save that finds nothing",
+			steps:        []string{get, `And I save "id" from body.id`, `When I send GET "/things/{{id}}"`},
+			wantReason:   `call #1: save "id" from body.id: cel: evaluating "body.id": no such key: id`,
+			wantRequests: 1,
+		},
+		{
+			name:         "a value that would change the route",
+			steps:        []string{`When I send GET "/search?.."`, `And I save "up" from bodyText`, `When I send GET "/things/{{up}}/7"`},
+			wantReason:   `call #2: path part: {{up}} is "..", which a server may resolve to another path`,
+			wantRequests: 1,
 		},
 		{
 			name:  "(f) drive after trace",

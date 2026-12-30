@@ -7,6 +7,7 @@ import (
 
 	messages "github.com/cucumber/messages/go/v21"
 
+	"github.com/thetonymaster/mentat/internal/core"
 	"github.com/thetonymaster/mentat/internal/engine"
 )
 
@@ -14,6 +15,10 @@ import (
 type ChainCEL interface {
 	// NeedsTrace reports whether expr reads anything computed from the trace.
 	NeedsTrace(expr string) (bool, error)
+	// CompileCapture reports why expr cannot be used to save a value, or nil.
+	CompileCapture(expr string) error
+	// Capture evaluates expr over a response and returns the value as text.
+	Capture(expr string, out core.Output) (string, error)
 }
 
 // celLookup is what chainCEL found. It is a concrete type because the lint gate (ireturn)

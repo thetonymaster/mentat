@@ -20,9 +20,6 @@ import (
 // separate runs, and only the latest one would be judged.
 var errMixedDrive = errors.New("an existing drive step cannot share a scenario with chain steps")
 
-// rePlaceholder matches a {{name}} placeholder, or whatever follows an unclosed "{{".
-var rePlaceholder = regexp.MustCompile(`\{\{[^{}]*(?:\}\})?`)
-
 // reHeaderValue matches a header setup step up to its value. It does not need a well-formed
 // value, so it also covers a step that failed to bind because of one.
 var reHeaderValue = regexp.MustCompile(`(?s)^(the next request has header ".+?" set to ).*$`)
@@ -88,14 +85,15 @@ func (w *world) call(method, path, body string) (core.Output, error) {
 	if err := w.beginChain(); err != nil {
 		return core.Output{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
-	if err := errors.Join(rejectPlaceholder("path", path), rejectPlaceholder("body", body), checkHeaders(headers)); err != nil {
+	req, err := w.request(method, path, body, headers)
+	if err != nil {
 		return core.Output{}, err
 	}
-	url, err := w.sess.URL(path)
+	url, err := w.sess.URL(req.Path)
 	if err != nil {
-		return core.Output{}, fmt.Errorf("%s %s: %w", method, path, err)
+		return core.Output{}, fmt.Errorf("%s %s: %w", method, req.Path, err)
 	}
-	out, err := w.sess.Call(w.ctx, engine.Request{Method: method, Path: path, Headers: headers, Body: body})
+	out, err := w.sess.Call(w.ctx, req)
 	if err != nil {
 		return core.Output{}, fmt.Errorf("%s %s: %w", method, url, err)
 	}
@@ -109,28 +107,51 @@ func (w *world) call(method, path, body string) (core.Output, error) {
 	return out, nil
 }
 
-// rejectPlaceholder refuses a {{name}} in a request part. Nothing can define a name yet, and
-// sending the braces would make the system under test answer a request nobody meant.
-func rejectPlaceholder(part, text string) error {
-	if m := rePlaceholder.FindString(text); m != "" {
-		return fmt.Errorf("%s part: %q: {{name}} placeholders are not supported yet", part, m)
+// request fills the saved values into a request.
+func (w *world) request(method, path, body string, headers map[string]string) (engine.Request, error) {
+	path, err := substitute(partPath, path, w.vars)
+	if err != nil {
+		return engine.Request{}, err
 	}
-	return nil
+	body, err = substitute(partBody, body, w.vars)
+	if err != nil {
+		return engine.Request{}, err
+	}
+	filled := make(map[string]string, len(headers))
+	for _, name := range slices.Sorted(maps.Keys(headers)) { // sorted, to always report the same one
+		value, err := substitute(partHeader, headers[name], w.vars)
+		if err != nil {
+			return engine.Request{}, err
+		}
+		if strings.ContainsAny(value, "\r\n") { // checked here, because a saved value can bring one
+			return engine.Request{}, fmt.Errorf("header %q: value contains a line break", name)
+		}
+		filled[name] = value
+	}
+	return engine.Request{Method: method, Path: path, Headers: filled, Body: body}, nil
 }
 
-// checkHeaders refuses header values that cannot be sent as written. Its errors name the
-// header and never its value, not even the placeholder: an unclosed one has no end.
-func checkHeaders(headers map[string]string) error {
-	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(headers)) {
-		if strings.Contains(headers[name], "{{") {
-			errs = append(errs, fmt.Errorf("header %q: {{name}} placeholders are not supported yet", name))
-		}
-		if strings.ContainsAny(headers[name], "\r\n") {
-			errs = append(errs, fmt.Errorf("header %q: value contains a line break", name))
-		}
+// capture saves a value of the latest response under name, for later requests.
+func (w *world) capture(name, expr string) error {
+	switch {
+	case len(w.evs) == 0:
+		return fmt.Errorf(`save %q from %s: no response yet; use an "I send" step first`, name, expr)
+	case w.sess == nil: // the response came from an existing drive step
+		return fmt.Errorf("save %q from %s: %w", name, expr, errMixedDrive)
 	}
-	return errors.Join(errs...)
+	cel, err := chainCEL(w.eng)
+	if err != nil {
+		return err
+	}
+	value, err := cel.Capture(expr, w.ev.Output)
+	if err != nil {
+		return fmt.Errorf("call #%d: save %q from %s: %w", w.calls, name, expr, err)
+	}
+	if w.vars == nil {
+		w.vars = map[string]string{}
+	}
+	w.vars[name] = value
+	return nil
 }
 
 // beginChain starts the scenario's session unless an earlier call did. It refuses a
