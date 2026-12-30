@@ -121,7 +121,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 ### Changed
 
 - **BREAKING (assertions): token and tool assertions error on an uninstrumented trace (018).**
-  A suite that passed before may now fail.
+  A suite that passed before may now fail. When no span carries the attribute an assertion
+  reads, the assertion has checked nothing, so it is now an error that names the missing
+  attributes and how to fix them.
+
+  **Tokens.** `total tokens are under N`, CEL `tokens` and aggregate CEL `r.tokens` used to
+  read a trace with no `gen_ai.usage.input_tokens` or `gen_ai.usage.output_tokens` as a
+  total of 0, and passed. They now error with `tokens not available: …`. An explicit `0`
+  counts as present, malformed or mismatched usage keeps its own error, and expressions
+  that do not read `tokens` are unaffected. Reports and `mentatctl` still render such a run.
+
+  A run answered from a cache has no usage span, so its token assertion now fails. Under
+  `@runs(N)`, one such run fails the whole aggregate expression that reads `tokens`, and
+  `runs.filter(...)` cannot exclude it. Runs that failed are not checked. On a
+  request-scoped target without strict or ledger completeness, a usage span that arrives
+  after the settle window has the same effect.
 
   **Tool steps.** On a trace where no span carries `gen_ai.operation.name`, no tool call can
   be seen, so `the tool "x" is never called` and `the tool "x" is called at most N times`

@@ -208,7 +208,7 @@ expression references are bound; the trace-derived ones require a resolved trace
 | @BT@body@BT@ | dyn | response body parsed as JSON (bound only when referenced) |
 | @BT@bodyText@BT@ | string | raw response body |
 | @BT@answer@BT@ | string | extracted answer text |
-| @BT@tokens@BT@ | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error |
+| @BT@tokens@BT@ | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error; errors if no span carries @BT@gen_ai.usage.input_tokens@BT@ or @BT@gen_ai.usage.output_tokens@BT@ |
 | @BT@cost@BT@ | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as @BT@tokens@BT@ |
 | @BT@latencyMs@BT@ | int | wall-clock envelope in milliseconds |
 | @BT@errors@BT@ | int | number of ERROR-status spans |
@@ -221,6 +221,7 @@ record per run; each record carries @BT@runId@BT@ (string), @BT@failed@BT@ (bool
 @BT@bodyText@BT@ (string), @BT@answer@BT@ (string), @BT@tokens@BT@ (int),
 @BT@cost@BT@ (double), @BT@errors@BT@ (int), @BT@latencyMs@BT@ (int),
 @BT@tools@BT@ (list(string)), and @BT@services@BT@ (list(string)).
+@BT@tokens@BT@ errors as in the single-run table.
 
 Alongside CEL's built-in list macros (@BT@all@BT@, @BT@exists@BT@, @BT@filter@BT@,
 @BT@map@BT@, @BT@size@BT@), these aggregate macros reduce a projected metric

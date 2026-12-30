@@ -218,7 +218,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Budgets",
 		pattern: `^total tokens are under (\d+)$`,
-		summary: "Asserts the run's total token usage is below the given ceiling.",
+		summary: "Asserts the run's total token usage is below the given ceiling. Errors if no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens.",
 		example: `Then total tokens are under 5000`,
 		handler: func(w *world) any { return w.tokensUnder },
 	},

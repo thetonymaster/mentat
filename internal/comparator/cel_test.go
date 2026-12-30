@@ -121,6 +121,39 @@ func TestCELCostAbsentHardError(t *testing.T) {
 	}
 }
 
+// TestCELTokensGuard: referencing tokens on a trace with no usage attribute is a hard
+// error, and an expression that does not reference tokens never reaches the guard.
+func TestCELTokensGuard(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		expr       string
+		ev         core.Evidence
+		wantErrSub string
+	}{
+		{name: "tokens referenced", expr: `tokens < 100`, ev: core.Evidence{Trace: httpOnlyTrace()}, wantErrSub: tokensGuardText},
+		{name: "tokens not referenced", expr: `size(answer) > 0`, ev: core.Evidence{Trace: httpOnlyTrace(), Output: core.Output{Answer: "ok"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewCEL(nil).Compare(context.Background(), tt.ev, CELExpectation{Expr: tt.expr})
+			if tt.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("Compare(%q): verdict = %+v, error = %v, want an error containing %q", tt.expr, v, err, tt.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Compare(%q): %v", tt.expr, err)
+			}
+			if !v.Pass {
+				t.Fatalf("Compare(%q): want pass, got reasons %v", tt.expr, v.Reasons)
+			}
+		})
+	}
+}
+
 // TestCELLatencyCraftedTrace: goldens carry no timestamps (latencyMs==0), so
 // latency is exercised with a hand-built trace that has real Start/End.
 func TestCELLatencyCraftedTrace(t *testing.T) {

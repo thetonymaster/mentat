@@ -7,9 +7,9 @@ import (
 	"github.com/thetonymaster/mentat/internal/trace"
 )
 
-// TestInstrumentationGuardsGoRed is the L3 proof for spec 018: a scenario whose
-// assertion reads gen_ai attributes goes red on a trace that carries none, and the
-// same assertion stays green on an instrumented trace.
+// TestInstrumentationGuardsGoRed is the L3 proof for spec 018: an assertion must not pass
+// when the instrumentation it reads is absent. Each red row passed before its guard
+// existed; the healthy row proves the guard does not fire on an instrumented trace.
 func TestInstrumentationGuardsGoRed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -17,17 +17,24 @@ func TestInstrumentationGuardsGoRed(t *testing.T) {
 		then      string
 		tr        *trace.Trace
 		wantGreen bool
-		wantSub   string // substring of the output when the scenario goes red
+		wantSub   string
 	}{
 		{
-			name:    "never-called goes red on an uninstrumented trace",
+			name:    "token budget without usage attributes",
+			then:    `Then total tokens are under 5000`,
+			tr:      degradedTrace(),
+			wantSub: "tokens not available",
+		},
+		{
+			name:    "never-called without gen_ai operations",
 			then:    `Then the tool "delete_db" is never called`,
 			tr:      degradedTrace(),
 			wantSub: "tool calls not observable",
 		},
 		{
-			name:      "never-called stays green on an instrumented trace",
-			then:      `Then the tool "delete_db" is never called`,
+			name: "healthy trace stays green",
+			then: `Then total tokens are under 5000
+    And the tool "delete_db" is never called`,
 			tr:        happyTrace(),
 			wantGreen: true,
 		},
@@ -41,17 +48,11 @@ func TestInstrumentationGuardsGoRed(t *testing.T) {
     When I run scenario "happy"
     ` + tt.then + "\n"
 			status, out := runInlineFeature(runsEngine(t, tt.tr), "instrumentation-guard", feature)
-			if tt.wantGreen {
-				if status != 0 {
-					t.Fatalf("status = %d, want 0 on an instrumented trace\n%s", status, out)
-				}
-				return
-			}
-			if status == 0 {
-				t.Fatalf("status = 0, want non-zero: the assertion passed with nothing to read\n%s", out)
+			if green := status == 0; green != tt.wantGreen {
+				t.Fatalf("status = %d, want green = %v\n%s", status, tt.wantGreen, out)
 			}
 			if !strings.Contains(out, tt.wantSub) {
-				t.Fatalf("output does not contain %q\n%s", tt.wantSub, out)
+				t.Fatalf("output missing %q:\n%s", tt.wantSub, out)
 			}
 		})
 	}

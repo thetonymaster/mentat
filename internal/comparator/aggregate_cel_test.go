@@ -554,3 +554,37 @@ func TestAggregateToolBindingError(t *testing.T) {
 		t.Fatalf("expected a hard error from toolSequence on a tool span missing its name")
 	}
 }
+
+// TestAggregateCELTokensGuard: one non-failed run without usage fails the whole
+// expression, while a failed run binds no tokens and so never reaches the guard.
+func TestAggregateCELTokensGuard(t *testing.T) {
+	t.Parallel()
+	const expr = `runs.filter(r, !r.failed).all(r, r.tokens < 100)`
+	tests := []struct {
+		name       string
+		runB       core.Evidence
+		wantErrSub string
+	}{
+		{name: "non-failed run without usage", runB: core.Evidence{RunID: "b", Trace: httpOnlyTrace()}, wantErrSub: tokensGuardText},
+		{name: "failed run is skipped", runB: failedEvidence("b", core.FailureKindDriver)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			evs := []core.Evidence{{RunID: "a", Trace: tokenTrace(10, 5)}, tt.runB}
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), evs, AggregateCELExpectation{Expr: expr})
+			if tt.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("Aggregate: verdict = %+v, error = %v, want an error containing %q", v, err, tt.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Aggregate: %v", err)
+			}
+			if !v.Pass {
+				t.Fatalf("Aggregate: want pass, got reasons %v", v.Reasons)
+			}
+		})
+	}
+}
