@@ -296,8 +296,6 @@ func TestSequenceServiceKind(t *testing.T) {
 // carries gen_ai.operation.name, while a real zero-tool run still can.
 func TestSequenceToolsGuard(t *testing.T) {
 	t.Parallel()
-	const guardText = "tool calls not observable: none of the 1 spans carries gen_ai.operation.name; " +
-		"instrument the agent with gen_ai semantic conventions, or drop the tool assertion"
 	tests := []struct {
 		name       string
 		tr         *trace.Trace
@@ -308,19 +306,19 @@ func TestSequenceToolsGuard(t *testing.T) {
 			name:       "default kind forbidden on an uninstrumented trace errors",
 			tr:         httpOnlyTrace(),
 			exp:        SequenceExpectation{Forbidden: []string{"delete_db"}},
-			wantErrSub: guardText,
+			wantErrSub: toolsGuardText,
 		},
 		{
 			name:       "tool kind forbidden on an uninstrumented trace errors",
 			tr:         httpOnlyTrace(),
 			exp:        SequenceExpectation{Kind: "tool", Forbidden: []string{"delete_db"}},
-			wantErrSub: guardText,
+			wantErrSub: toolsGuardText,
 		},
 		{
 			name:       "order on an uninstrumented trace errors with the guard text",
 			tr:         httpOnlyTrace(),
 			exp:        SequenceExpectation{Order: []string{"search"}},
-			wantErrSub: guardText,
+			wantErrSub: toolsGuardText,
 		},
 		{
 			name: "instrumented agent that called no tools passes",

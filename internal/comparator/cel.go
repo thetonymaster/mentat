@@ -146,6 +146,9 @@ func bindVars(refs []string, ev core.Evidence, pricing core.Pricing) (map[string
 		case celengine.VarLatencyMs:
 			vars[name] = ev.Trace.Envelope().Milliseconds() // already int64
 		case celengine.VarTools:
+			if err := requireGenAIOps(ev.Trace); err != nil {
+				return nil, fmt.Errorf("cel: binding tools: %w", err)
+			}
 			seq, err := toolSequence(ev.Trace)
 			if err != nil {
 				return nil, fmt.Errorf("cel: binding tools: %w", err)

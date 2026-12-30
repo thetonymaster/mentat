@@ -44,6 +44,10 @@ const tokensGuardText = "tokens not available: no span carries gen_ai.usage.inpu
 	"instrument the agent's model calls with gen_ai usage attributes, or drop the token assertion " +
 	"(on a request-scoped target, the spans carrying usage may also have arrived after the completeness window)"
 
+// toolsGuardText is the tools guard's contract on httpOnlyTrace (spec 018, "Error text").
+const toolsGuardText = "tool calls not observable: none of the 1 spans carries gen_ai.operation.name; " +
+	"instrument the agent with gen_ai semantic conventions, or drop the tool assertion"
+
 // httpOnlyTrace builds an uninstrumented trace: one HTTP span and no gen_ai attribute.
 func httpOnlyTrace() *trace.Trace {
 	return &trace.Trace{Spans: []*trace.Span{{

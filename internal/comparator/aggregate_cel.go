@@ -159,8 +159,8 @@ func hasRealOutput(ev core.Evidence) bool {
 // answer) are bound only for samples with a real Output — never fabricated for a
 // driver-failed sample, so a read the expression does not guard is an evaluation error.
 // Each trace-derived field is bound only when the expression references it
-// (cost/services hard-error on absent data, so binding them unconditionally would break
-// agent runs).
+// (tokens/cost/tools/services hard-error on absent data, so binding them unconditionally
+// would break runs whose target does not emit them).
 func (c *aggregateCEL) record(ev core.Evidence, fields map[string]bool) (map[string]any, error) {
 	rec := map[string]any{
 		"runId":       ev.RunID,
@@ -197,6 +197,9 @@ func (c *aggregateCEL) record(ev core.Evidence, fields map[string]bool) (map[str
 		rec["latencyMs"] = ev.Trace.Envelope().Milliseconds()
 	}
 	if fields["tools"] {
+		if err := requireGenAIOps(ev.Trace); err != nil {
+			return nil, fmt.Errorf("binding tools: %w", err)
+		}
 		tools, err := toolSequence(ev.Trace)
 		if err != nil {
 			return nil, fmt.Errorf("binding tools: %w", err)

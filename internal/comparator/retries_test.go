@@ -131,10 +131,9 @@ func TestRetriesToolsGuard(t *testing.T) {
 		wantErrSub string // empty means pass with no error
 	}{
 		{
-			name: "uninstrumented trace errors",
-			tr:   httpOnlyTrace(),
-			wantErrSub: "tool calls not observable: none of the 1 spans carries gen_ai.operation.name; " +
-				"instrument the agent with gen_ai semantic conventions, or drop the tool assertion",
+			name:       "uninstrumented trace errors",
+			tr:         httpOnlyTrace(),
+			wantErrSub: toolsGuardText,
 		},
 		{
 			name: "instrumented agent that called no tools passes",

@@ -154,6 +154,41 @@ func TestCELTokensGuard(t *testing.T) {
 	}
 }
 
+// TestCELToolsGuard: referencing tools on a trace with no gen_ai operation is a hard
+// error. An expression that does not reference tools never reaches the guard, and an
+// instrumented agent that called no tools still reads a real empty list.
+func TestCELToolsGuard(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		expr       string
+		ev         core.Evidence
+		wantErrSub string
+	}{
+		{name: "tools referenced", expr: `!("delete_db" in tools)`, ev: core.Evidence{Trace: httpOnlyTrace()}, wantErrSub: "cel: binding tools: " + toolsGuardText},
+		{name: "tools not referenced", expr: `size(answer) > 0`, ev: core.Evidence{Trace: httpOnlyTrace(), Output: core.Output{Answer: "ok"}}},
+		{name: "instrumented agent called no tools", expr: `size(tools) == 0`, ev: core.Evidence{Trace: traceWithTools()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewCEL(nil).Compare(context.Background(), tt.ev, CELExpectation{Expr: tt.expr})
+			if tt.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("Compare(%q): verdict = %+v, error = %v, want an error containing %q", tt.expr, v, err, tt.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Compare(%q): %v", tt.expr, err)
+			}
+			if !v.Pass {
+				t.Fatalf("Compare(%q): want pass, got reasons %v", tt.expr, v.Reasons)
+			}
+		})
+	}
+}
+
 // TestCELLatencyCraftedTrace: goldens carry no timestamps (latencyMs==0), so
 // latency is exercised with a hand-built trace that has real Start/End.
 func TestCELLatencyCraftedTrace(t *testing.T) {
