@@ -252,7 +252,7 @@ func chainOrderFindings(steps []boundStep, src Source, cel ChainCEL) []Finding {
 			driven, traced = true, traced || !polls
 			if reader != nil {
 				out = append(out, st.finding(src, "drive-after-trace",
-					"sends a request after step %q read the trace", reader.Text))
+					"sends a request after step %q read the trace", redactHeaderValue(reader.Text)))
 			}
 		case st.readsTrace(cel):
 			if driven && reader == nil {

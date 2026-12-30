@@ -843,11 +843,17 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 		{
 			name:      "mistyped step that two contributed phrases match",
 			steps:     given + "Given the request header \"X-K\" is \"s3cret\"\n" + send,
-			wantClass: "ambiguous-step", want: `step "the request header <redacted>" matches 2 step definitions`,
+			wantClass: "ambiguous-step", want: `step "<redacted: a step about a request header>" matches 2 step definitions`,
+		},
+		{
+			name:      "contributed phrase named by the finding of a later step",
+			steps:     given + send + "And the request header \"X-Q\" is \"s3cret\"\n" + send,
+			wantClass: "drive-after-trace", want: `drive-after-trace: step "I send GET \"/things/7\"": sends a request after step "<redacted: a step about a request header>" read the trace`,
 		},
 	}
 	for _, mistyped := range []string{
 		`the next request has header "X-K" set to: "s3cret"`,
+		`the next request has s3cret as header X-K`,
 		`the next request has header "X-K" with value "s3cret"`,
 		`the next request has the header "X-K" set to "s3cret"`,
 		`the next request has header X-K set to "s3cret"`,
@@ -895,14 +901,16 @@ func TestHeaderValuesNeverAppearInFindings(t *testing.T) {
 // keeps its name; anything else that looks like one shows no name and no value.
 func TestRedactHeaderValue(t *testing.T) {
 	t.Parallel()
+	const hidden = "<redacted: a step about a request header>"
 	tests := []struct{ name, text, want string }{
 		{name: "header step", text: `the next request has header "X-K" set to "s3cret"`, want: `the next request has header "X-K" set to "<redacted>"`},
 		{name: "value with a quote", text: `the next request has header "X-K" set to "a"s3cret"`, want: `the next request has header "X-K" set to "<redacted>"`},
-		{name: "mistyped", text: `the next request has header "X-K" set to: "s3cret"`, want: `the next request has header <redacted>`},
-		{name: "any case and spacing", text: "The  NEXT Request has\tHeader X-K = s3cret", want: "The  NEXT Request has\tHeader <redacted>"},
-		{name: "plural", text: `the next request has headers "X-K: s3cret"`, want: `the next request has header <redacted>`},
-		{name: "the word header in the value", text: `the next request has header "X-K" set: "s3cret header"`, want: `the next request has header <redacted>`},
-		{name: "value ahead of the word header", text: `the next request has "s3cret" as header "X-K"`, want: `the next request has <redacted>`},
+		{name: "mistyped", text: `the next request has header "X-K" set to: "s3cret"`, want: hidden},
+		{name: "any case and spacing", text: "The  NEXT Request has\tHeader X-K = s3cret", want: hidden},
+		{name: "plural", text: `the next request has headers "X-K: s3cret"`, want: hidden},
+		{name: "the word header in the value", text: `the next request has header "X-K" set: "s3cret header"`, want: hidden},
+		{name: "value ahead of the word header", text: `the next request has "s3cret" as header "X-K"`, want: hidden},
+		{name: "unquoted value ahead of the word header", text: `the next request has s3cret as header X-K`, want: hidden},
 		{name: "no request", text: `the result contains "header"`, want: `the result contains "header"`},
 		{name: "no header", text: `I send the request with body:`, want: `I send the request with body:`},
 		{name: "empty", text: "", want: ""},
@@ -925,7 +933,7 @@ func TestShorterStepDoesNotUncoverAHeaderValue(t *testing.T) {
 	h := newChainHarness(t, nil)
 	sr := runOneScenario(t, h.eng, "Feature: f\nScenario: s\nGiven the service target \"api\"\n"+
 		"And the next request has header \"X-K\" set: \"s3cret\"\nAnd the next request has header \"X-K\"\n")
-	want := "step is undefined: the next request has header <redacted>"
+	want := "step is undefined: <redacted: a step about a request header>"
 	if got := strings.Join(sr.Reasons, "; "); sr.Pass || !strings.HasSuffix(got, want) || strings.Contains(got, "s3cret") {
 		t.Errorf("Pass = %v, reasons = %q; want a failure that ends in %q", sr.Pass, got, want)
 	}

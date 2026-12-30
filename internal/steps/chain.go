@@ -32,18 +32,16 @@ var (
 
 // redactHeaderValue returns a step's text for use in a message. A header value may be a
 // secret, and messages end up in reports. In a mistyped header step it can be anywhere, so
-// the text is cut after the word "header", or at a quote ahead of it. That also cuts some
-// steps that hold no secret, which is the safe mistake.
+// none of the text is kept. That also hides some steps that hold no secret, which is the
+// safe mistake.
 func redactHeaderValue(text string) string {
 	if reHeaderValue.MatchString(text) {
 		return reHeaderValue.ReplaceAllString(text, `$1<redacted>"`)
 	}
-	word := reHeaderWord.FindStringIndex(text)
-	if word == nil || !reRequestWord.MatchString(text) {
-		return text
+	if reHeaderWord.MatchString(text) && reRequestWord.MatchString(text) {
+		return "<redacted: a step about a request header>"
 	}
-	kept, _, _ := strings.Cut(text[:word[1]], `"`)
-	return strings.TrimSpace(kept) + " <redacted>"
+	return text
 }
 
 // redactHeaderValues does the same for an error of the step runner, which contains the text
