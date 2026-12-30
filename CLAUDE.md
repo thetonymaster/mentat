@@ -115,6 +115,20 @@ from Tempo, and run **comparators** that assert how it behaved and what it produ
   `gen_ai.*` span forests and tool-call sequences. See `.claude/skills/traces`.
 - `/coverage` — run `go test` with coverage and enforce the 80% floor.
 
+## Agent skills
+
+### Issue tracker
+
+Tickets live in GitHub Issues; specs stay in `specs/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context; design decisions are in `specs/` and `docs/feature-history.md`. See `docs/agents/domain.md`.
+
 ## Standing rules from shipped features
 
 Features 001–014 are shipped; 015 (CLI/`mentatctl` UX) is next on the roadmap.
