@@ -28,6 +28,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
     completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
     that also uses an existing drive step. An existing drive step on a `base_url` target
     is an error.
+  - `mentat validate` and `mentat.Validate` check chains, and a run fails a scenario with
+    the same message before it sends anything. The finding classes are `chain-target`,
+    `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send after an assertion that
+    reads the trace), `trace-without-traced-call`, `unused-request-setup` (a header or
+    status step that no send follows) and `legacy-step-on-base-url`.
   - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
     error at load.
   - An HTTP target with neither key now fails with `http.url (one endpoint) or

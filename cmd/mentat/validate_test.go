@@ -28,7 +28,7 @@ func mustMkdir(t *testing.T, dir string) {
 	}
 }
 
-// defectsFeature seeds five authoring defect references at known lines:
+// defectsFeature seeds six authoring defect references at known lines:
 //
 //	line 3: unknown target ("ghost" is not a configured target)
 //	line 5: unbound step  ("the moon is made of cheese" matches no metadata pattern)
@@ -37,8 +37,9 @@ func mustMkdir(t *testing.T, dir string) {
 //	        expectations dir loads; when expectations fails to load the shape check
 //	        is skipped (a load failure must not balloon into false unknown-shapes).
 //	line 8: step argument  (a bound step carrying a docstring it does not declare)
+//	line 17: HTTP chain    (a request after the step that read the trace)
 //
-// The last step is BOUND and its assertion is fine — the defect is that it carries a
+// The step on line 8 is BOUND and its assertion is fine — the defect is that it carries a
 // docstring the step's handler never declared. The runner would discard it in silence and
 // report the step as passed, so a binary that did not check this would certify a suite
 // containing an expectation nobody reads. It needs no custom comparator to write, which
@@ -55,6 +56,12 @@ const defectsFeature = `Feature: defects
       """
       never read by the step above
       """
+
+  Scenario: a chain that sends after it read the trace
+    Given the service target "api"
+    When I send GET "/things/7"
+    Then no span has status "ERROR"
+    When I send GET "/things/8"
 `
 
 // cleanTagged is defect-free: known target, valid @runs tag, valid aggregate CEL.
@@ -68,7 +75,7 @@ Feature: tagged
 `
 
 // seedDefectCorpus writes a valid config, a MALFORMED expectations file (the
-// config/expectations defect class), and the five-defect feature. It returns the
+// config/expectations defect class), and the six-defect feature. It returns the
 // config path and the features dir. The Tempo endpoint is deliberately
 // unreachable — validate must never dial it (no network by construction).
 func seedDefectCorpus(t *testing.T) (cfgPath, featuresDir, expDir string) {
@@ -92,7 +99,8 @@ func seedDefectCorpus(t *testing.T) (cfgPath, featuresDir, expDir string) {
 	cfg := "store: tempo\n" +
 		"tempo:\n  endpoint: \"http://127.0.0.1:1\"\n" +
 		"expectations: " + expDir + "\n" +
-		"targets:\n  researchbot:\n    adapter: shell\n    command: [echo, hi]\n"
+		"targets:\n  researchbot:\n    adapter: shell\n    command: [echo, hi]\n" +
+		"  api:\n    adapter: http\n    http:\n      base_url: http://127.0.0.1:1\n"
 	mustWrite(t, cfgPath, cfg)
 	return cfgPath, featuresDir, expDir
 }
@@ -112,7 +120,7 @@ func classesIn(out string) map[string]bool {
 }
 
 // TestValidateCollectsAllFindings proves a single validate run reports every
-// authoring defect class it can — four feature defects plus the malformed
+// authoring defect class it can — five feature defects plus the malformed
 // expectations file — with exit 1, never stopping at the first finding. Because
 // the seeded expectations dir fails to load, the shape check is (correctly) skipped
 // here; genuine unknown-shape is covered by TestValidateUnavailableSourceDoesNotBalloon.
@@ -130,7 +138,7 @@ func TestValidateCollectsAllFindings(t *testing.T) {
 	}
 
 	got := classesIn(out.String())
-	for _, class := range []string{"unbound-step", "bad-cel", "unknown-target", "expectations", "step-argument"} {
+	for _, class := range []string{"unbound-step", "bad-cel", "unknown-target", "expectations", "step-argument", "drive-after-trace"} {
 		if !got[class] {
 			t.Errorf("missing finding class %q in output:\n%s", class, out.String())
 		}
@@ -151,6 +159,8 @@ func TestValidateCollectsAllFindings(t *testing.T) {
 		// but every built-in row's declared argument is derived from the handler it
 		// registers, so this class is fully within its reach.
 		"step-argument": 8,
+		// Reported by the chain check alone: every step of that scenario is otherwise fine.
+		"drive-after-trace": 17,
 	}
 	for class, line := range wantLines {
 		if !hasFindingAtLine(out.String(), featuresDir, class, line) {
@@ -720,6 +730,7 @@ func TestValidateUsageListsTheChecksItPerforms(t *testing.T) {
 		"store",
 		"judge backend",
 		"poll durations",
+		"HTTP chains",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate --help does not name the %q check it performs\n%s", want, got)
@@ -900,5 +911,72 @@ func TestValidateFileStoreNeedsNoFixtures(t *testing.T) {
 	}
 	if code != 0 {
 		t.Errorf("exit = %d, want 0\n%s", code, out.String())
+	}
+}
+
+// TestValidateChecksChainTargetsAgainstTheConfig: the chain rules that need the config read
+// it, and are skipped when it does not load. The other chain rules run either way.
+func TestValidateChecksChainTargetsAgainstTheConfig(t *testing.T) {
+	t.Parallel()
+	const feature = `Feature: chains
+  Scenario: a target that takes no chains
+    Given the service target "web"
+    When I send GET "/a"
+    Then no span has status "ERROR"
+    When I send GET "/b"
+  Scenario: an existing step on a chain target
+    Given the service target "api"
+    When I send the request with body:
+      """
+      {}
+      """
+`
+	const (
+		notChain = `:3: [chain-target] chain-target: step "the service target \"web\"": target "web" has no http.base_url`
+		order    = `:6: [drive-after-trace] `
+		existing = `:9: [legacy-step-on-base-url] `
+	)
+	tests := []struct {
+		name   string
+		config string
+		want   []string // after the feature's path
+		absent []string
+	}{
+		{
+			name: "config loads",
+			config: "targets:\n  api:\n    adapter: http\n    http:\n      base_url: http://127.0.0.1:1\n" +
+				"  web:\n    adapter: http\n    http:\n      url: http://127.0.0.1:1\n      method: POST\n",
+			want: []string{notChain, order, existing},
+		},
+		{
+			name:   "config does not load",
+			config: "targets:\n  api:\n    adapter: http\n    max_concurrency: -3\n    http:\n      base_url: http://127.0.0.1:1\n",
+			want:   []string{order}, absent: []string{"[chain-target]", "[legacy-step-on-base-url]", "[unknown-target]"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := filepath.Join(root, "chains.feature")
+			mustWrite(t, path, feature)
+			cfgPath := filepath.Join(root, "mentat.yaml")
+			mustWrite(t, cfgPath, tt.config)
+			var out bytes.Buffer
+			code, err := validateCmd([]string{"--config", cfgPath, path}, &out)
+			if err != nil || code != 1 {
+				t.Fatalf("validateCmd = %d, %v; want 1 and no error\n%s", code, err, out.String())
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(out.String(), path+w) {
+					t.Errorf("want %q in:\n%s", w, out.String())
+				}
+			}
+			for _, a := range tt.absent {
+				if strings.Contains(out.String(), a) {
+					t.Errorf("want no %q in:\n%s", a, out.String())
+				}
+			}
+		})
 	}
 }

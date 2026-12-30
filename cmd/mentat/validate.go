@@ -30,7 +30,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(stdout, "usage: mentat validate [paths...] [--config FILE] [--format text|json]\n\n"+
 			"Statically checks feature files: step binding, step arguments, target and shape\n"+
-			"references, CEL expressions, @runs tags, and assertions that no When step precedes.\n"+
+			"references, CEL expressions, @runs tags, assertions that no When step precedes, and\n"+
+			"HTTP chains (target, step order, unused request setup).\n"+
 			"Also checks that the config can be used: its adapters, store, judge backend and\n"+
 			"poll durations. Drives no SUT and contacts no store or judge.\n\n"+
 			"A step carrying an argument its definition cannot receive is reported: the runner\n"+
@@ -101,6 +102,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 	var findings []steps.Finding
 
 	known := map[string]bool{}
+	var modes map[string]engine.TargetMode // nil, so not checked, when the config does not load
 	expDir := ""
 	// configOK/expOK gate the derived checks: an unavailable source is reported once
 	// as its own finding, but its check is SKIPPED rather than run against empty data
@@ -120,6 +122,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 		for name := range cfg.Targets {
 			known[name] = true
 		}
+		modes = engine.TargetModes(cfg)
 		expDir = cfg.Expectations
 		// The config loads, but composing an engine from it may still fail. Report that
 		// here, through the engine's own checks, rather than certify a config that run
@@ -170,6 +173,7 @@ func runValidate(cfgPath string, paths []string) []steps.Finding {
 		Engine:       chk,
 		Patterns:     chk.stepPats,
 		Targets:      known,
+		TargetModes:  modes,
 		CheckTargets: configOK,
 		CheckShapes:  expOK,
 		// The built-in half of the step-argument check. A binary cannot see a

@@ -532,6 +532,7 @@ func Validate(ctx context.Context, cfg Config, opts ...Option) ([]Finding, error
 		Engine:       eng,
 		Patterns:     pats,
 		Targets:      known,
+		TargetModes:  eng.TargetModes(),
 		CheckTargets: true,
 		CheckShapes:  true,
 		Arguments:    stepArgs,
