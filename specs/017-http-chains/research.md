@@ -12,3 +12,144 @@ heading for its ticket.
   budget with the slot free, 20 iterations each). Both gave the same error,
   `engine: drive "sut": run timeout after 30ms (phase: drive): context deadline exceeded`,
   and held no slot afterwards. Ticket #67 adds a permanent test.
+
+## Ticket #67: chain sends as one run
+
+Mutation proofs. For each: the mutation was applied, `git diff` showed it, `go build ./...`
+succeeded, the named test failed with the quoted message, and it passed after the revert.
+`(a)` and `(b)` are the guards of the spec's item 20 table; the other names describe the
+mutation. Messages are cut at 170 characters.
+
+- drop the url/base_url exclusivity rule
+  - VERIFY: Ran `TestLoadHTTPBaseURL/both_keys` — Result: FAIL (config_test.go:1094: Load error = target "api": http.method "GET" is not used with http.base_url; each chain step names its method, want "target \"api\": http.url and htt)
+  - VERIFY: Ran `TestLoadHTTPBaseURL/both_keys` after the revert — Result: PASS
+- drop the method-with-base_url rule
+  - VERIFY: Ran `TestLoadHTTPBaseURL/base_url_with_method` — Result: FAIL (config_test.go:1094: Load error = <nil>, want "target \"api\": http.method \"GET\" is not used with http.base_url; each chain step names its method")
+  - VERIFY: Ran `TestLoadHTTPBaseURL/base_url_with_method` after the revert — Result: PASS
+- accept any base_url
+  - VERIFY: Ran `TestLoadHTTPBaseURL/no_scheme` — Result: FAIL (config_test.go:1094: Load error = <nil>, want "target \"api\": http.base_url \"localhost/api\": expected an absolute http(s) URL with no query or fragment")
+  - VERIFY: Ran `TestLoadHTTPBaseURL/no_scheme` after the revert — Result: PASS
+- drop the empty-fragment check
+  - VERIFY: Ran `TestLoadHTTPBaseURL/empty_fragment` — Result: FAIL (config_test.go:1094: Load error = <nil>, want "target \"api\": http.base_url \"http://h#\": expected an absolute http(s) URL with no query or fragment")
+  - VERIFY: Ran `TestLoadHTTPBaseURL/empty_fragment` after the revert — Result: PASS
+- accept base_url on any adapter
+  - VERIFY: Ran `TestLoadHTTPBaseURL/adapter_that_is_not_http` — Result: FAIL (config_test.go:1094: Load error = <nil>, want "target \"api\": http.base_url is set but adapter is \"shell\"")
+  - VERIFY: Ran `TestLoadHTTPBaseURL/adapter_that_is_not_http` after the revert — Result: PASS
+- acquireSlot keeps the slot when the budget is spent
+  - VERIFY: Ran `TestDriveTimesOutWaitingForASlot/slot_is_free` — Result: FAIL (engine_test.go:2384: 1 slots held after a timed-out drive, want 0)
+  - VERIFY: Ran `TestDriveTimesOutWaitingForASlot/slot_is_free` after the revert — Result: PASS
+- acquireSlot does not name the run budget
+  - VERIFY: Ran `TestDriveTimesOutWaitingForASlot/slot_is_full` — Result: FAIL (engine_test.go:2378: Drive error = engine: drive "sut": context deadline exceeded, want "engine: drive \"sut\": run timeout after 30ms (phase: drive): context deadline ex)
+  - VERIFY: Ran `TestDriveTimesOutWaitingForASlot/slot_is_full` after the revert — Result: PASS
+- single drive accepts a base_url target
+  - VERIFY: Ran `TestSingleDriveRefusesABaseURLTarget` — Result: FAIL (engine.go:383: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestSingleDriveRefusesABaseURLTarget` after the revert — Result: PASS
+- BeginSession accepts any adapter
+  - VERIFY: Ran `TestBeginSessionRefuses/adapter_is_not_http` — Result: FAIL (session_test.go:183: BeginSession error = engine: target "api": chain steps need http.base_url, want "engine: target \"api\": chain steps need adapter http, got \"shell\")
+  - VERIFY: Ran `TestBeginSessionRefuses/adapter_is_not_http` after the revert — Result: PASS
+- BeginSession accepts a target without base_url
+  - VERIFY: Ran `TestBeginSessionRefuses/no_base_url` — Result: FAIL (session.go:95: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestBeginSessionRefuses/no_base_url` after the revert — Result: PASS
+- BeginSession accepts a strict target
+  - VERIFY: Ran `TestBeginSessionRefuses/strict_completeness` — Result: FAIL (session.go:95: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestBeginSessionRefuses/strict_completeness` after the revert — Result: PASS
+- BeginSession accepts a pinned engine
+  - VERIFY: Ran `TestBeginSessionRefuses/pinned_run` — Result: FAIL (session.go:95: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestBeginSessionRefuses/pinned_run` after the revert — Result: PASS
+- BeginSession accepts a target baggage header
+  - VERIFY: Ran `TestBeginSessionRefuses/target_sets_baggage` — Result: FAIL (session.go:95: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestBeginSessionRefuses/target_sets_baggage` after the revert — Result: PASS
+- URL accepts a relative path
+  - VERIFY: Ran `TestSessionURL/relative_path$` — Result: FAIL (session_test.go:221: URL error = <nil>, want "engine: path \"a\" must start with \"/\"")
+  - VERIFY: Ran `TestSessionURL/relative_path$` after the revert — Result: PASS
+- URL accepts "://"
+  - VERIFY: Ran `TestSessionURL/other_host` — Result: FAIL (session_test.go:221: URL error = <nil>, want "engine: path \"//evil.com://x\" must not contain \"://\"")
+  - VERIFY: Ran `TestSessionURL/other_host` after the revert — Result: PASS
+- URL accepts "#"
+  - VERIFY: Ran `TestSessionURL/fragment` — Result: FAIL (session_test.go:221: URL error = <nil>, want "engine: path \"/a#f\" must not contain \"#\"")
+  - VERIFY: Ran `TestSessionURL/fragment` after the revert — Result: PASS
+- Call accepts reserved headers
+  - VERIFY: Ran `TestSessionRejectsReservedHeaders` — Result: FAIL (session_test.go:350: Call error = <nil>, want "engine: request header \"X-Scenario\" is reserved for correlation")
+  - VERIFY: Ran `TestSessionRejectsReservedHeaders` after the revert — Result: PASS
+- request headers keep their own case
+  - VERIFY: Ran `TestSessionRequestHeadersOverrideTargetHeaders` — Result: FAIL (session_test.go:333: header X-A = "t", want "r")
+  - VERIFY: Ran `TestSessionRequestHeadersOverrideTargetHeaders` after the revert — Result: PASS
+- Untraced is ignored
+  - VERIFY: Ran `TestSessionUntracedCallCarriesNoRunID` — Result: FAIL (session_test.go:299: untraced call carries baggage ["test.run.id=run-1"])
+  - VERIFY: Ran `TestSessionUntracedCallCarriesNoRunID` after the revert — Result: PASS
+- Call accepts a resolved session
+  - VERIFY: Ran `TestSessionResolvesOnce` — Result: FAIL (session_test.go:502: Call after Resolve = <nil>, want ErrSessionResolved)
+  - VERIFY: Ran `TestSessionResolvesOnce` after the revert — Result: PASS
+- Resolve does not cache
+  - VERIFY: Ran `TestSessionResolvesOnce` — Result: FAIL (engine.go:90: Unexpected call to MockCorrelator.Resolve)
+  - VERIFY: Ran `TestSessionResolvesOnce` after the revert — Result: PASS
+- the run budget does not bound the session
+  - VERIFY: Ran `TestSessionRunBudgetCoversEveryCall|TestSessionBudgetCoversResolve` — Result: FAIL (session_test.go:406: Call error = <nil>, want one that wraps context.DeadlineExceeded)
+  - VERIFY: Ran `TestSessionRunBudgetCoversEveryCall|TestSessionBudgetCoversResolve` after the revert — Result: PASS
+- Call keeps its slot
+  - VERIFY: Ran `TestSessionHoldsTheSlotOnlyDuringACall` — Result: FAIL (session_test.go:437: 1 slots held after a call)
+  - VERIFY: Ran `TestSessionHoldsTheSlotOnlyDuringACall` after the revert — Result: PASS
+- (a) Call injects a run id every time
+  - VERIFY: Ran `TestSessionCallsShareOneRunID` — Result: FAIL (session.go:166: Unexpected call to MockCorrelator.Inject)
+  - VERIFY: Ran `TestSessionCallsShareOneRunID` after the revert — Result: PASS
+- (a) the same mutation, L3
+  - VERIFY: Ran `TestChainMeta/\(a\)` — Result: FAIL (chain_meta_test.go:188: scenario failed: ["shape failed: expected exactly 2 spans matching {span.name=POST /things}, found 1"])
+  - VERIFY: Ran `TestChainMeta/\(a\)` after the revert — Result: PASS
+- (b) drop the status rule, L3
+  - VERIFY: Ran `TestChainMeta/\(b\)` — Result: FAIL (chain_meta_test.go:191: Pass = true, reasons = ""; want a failure containing "call #2: GET http://127.0.0.1:PORT/missing returned 404, expected 2xx")
+  - VERIFY: Ran `TestChainMeta/\(b\)` after the revert — Result: PASS
+- a chain runs under @runs(N>1)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/several_runs` — Result: FAIL (chain_test.go:140: Pass = true, reasons = ""; want a failure with "call #1: POST /things: @runs(3): chain scenarios run once; remove the tag or set @runs(1)")
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/several_runs` after the revert — Result: PASS
+- a send follows an existing drive step
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/send_after_an_existing_drive_step` — Result: FAIL (chain_test.go:140: Pass = true, reasons = ""; want a failure with "call #1: POST /things: an existing drive step cannot share a scenario with chain steps")
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/send_after_an_existing_drive_step` after the revert — Result: PASS
+- an existing drive step follows a send
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/existing_drive_step_after_a_send` — Result: FAIL (chain_test.go:140: Pass = false, reasons = "engine: target \"api\" uses http.base_url; use \"I send METHOD \\\"/path\\\"\" instead"; want a failure with "an existing driv)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/existing_drive_step_after_a_send` after the revert — Result: PASS
+- the target changes during a chain
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/target_step_after_a_send` — Result: FAIL (chain_test.go:140: Pass = true, reasons = ""; want a failure with "target \"web\": this scenario already sends its requests to \"api\"; use one target step, before the fi)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/target_step_after_a_send` after the revert — Result: PASS
+- a placeholder in a path is sent
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/placeholder_in_a_path` — Result: FAIL (chain_test.go:140: Pass = false, reasons = "call #1: GET http://127.0.0.1:PORT/things/{{id}}?a=1 returned 404, expected 2xx"; want a failure with "call #1: path part: \")
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/placeholder_in_a_path` after the revert — Result: PASS
+- a placeholder in a body is sent
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/placeholder_in_a_body` — Result: FAIL (chain_test.go:140: Pass = true, reasons = ""; want a failure with "call #1: body part: \"{{id}}\": {{name}} placeholders are not supported yet")
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/placeholder_in_a_body` after the revert — Result: PASS
+- a chain begins without a target
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/no_target` — Result: FAIL (chain_test.go:140: Pass = false, reasons = "call #1: POST /things: engine: unknown target \"\""; want a failure with "call #1: POST /things: no target set; use a Given ..)
+  - VERIFY: Ran `TestChainIsRefusedAtRunTime/no_target` after the revert — Result: PASS
+- checkExp does not fetch the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceOnce/no_span_has_status` — Result: FAIL (chain_test.go:199: trace on ev = 0x0 and on evs = 0x0, want the fetched one on both)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceOnce/no_span_has_status` after the revert — Result: PASS
+- checkRuns does not fetch the trace
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceOnce/the_runs_satisfy` — Result: FAIL (chain_test.go:199: trace on ev = 0x0 and on evs = 0x0, want the fetched one on both)
+  - VERIFY: Ran `TestEveryAssertionInAChainFetchesTheTraceOnce/the_runs_satisfy` after the revert — Result: PASS
+- a send row forgets effectDrive
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` — Result: FAIL (norun_test.go:341: declared effect 0, but the handler's observed effect is 2 (0 assert, 1 setup, 2 drive))
+  - VERIFY: Ran `TestStepEffectsMatchWhatHandlersDo` after the revert — Result: PASS
+
+`Intersects` on the new patterns, through `TestBuiltinStepPatternsAreDecidedDisjoint`: 861
+pairs over 42 patterns decided, 81 of them with a new pattern, none intersecting and none
+refused. The two new patterns are disjoint from each other because one ends in `"$` and the
+other in `with body:$`, and `[^"]+` cannot cross the closing quote.
+
+End to end: `go test -tags e2e -count=1 ./e2e/` passed with the harness up. No stdout golden
+changed.
+
+Choices that differ from the spec's text:
+
+- `BeginSession` takes a context, which `Correlator.Inject` needs; without it the engine
+  would have to make a background context.
+- `base_url` also rejects an empty fragment (`http://h#`). `url.Parse` drops it, and the
+  step path would then never leave the client.
+- The status error has no hint about declaring the status, and the send summaries do not
+  say "unless declared": the step that declares one arrives with #68.
+- Until #71 every `{{` in a path or body fails with
+  `call #k: path part: "{{id}}": {{name}} placeholders are not supported yet`.
+- Until #70 the refusals happen when the step runs. A target step after the first send is
+  refused too, because the sends would ignore it and the assertions would not.
+
+Not changed, for #68: Go's HTTP client ignores `Host`, `Content-Length`, `Transfer-Encoding`
+and `Trailer` when they are set as request headers, so a target header of that name is
+already dropped without an error today.
