@@ -31,7 +31,8 @@ func validateCmd(args []string, stdout io.Writer) (int, error) {
 		_, _ = fmt.Fprint(stdout, "usage: mentat validate [paths...] [--config FILE] [--format text|json]\n\n"+
 			"Statically checks feature files: step binding, step arguments, target and shape\n"+
 			"references, CEL expressions, @runs tags, assertions that no When step precedes, and\n"+
-			"HTTP chains (target, step order, unused request setup).\n"+
+			"HTTP chains (target, step order, unused request setup, {{name}} placeholders,\n"+
+			"saved values and polls).\n"+
 			"Also checks that the config can be used: its adapters, store, judge backend and\n"+
 			"poll durations. Drives no SUT and contacts no store or judge.\n\n"+
 			"A step carrying an argument its definition cannot receive is reported: the runner\n"+

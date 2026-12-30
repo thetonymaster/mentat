@@ -59,7 +59,8 @@ Classes: `config`, `expectations`, `path`, `no-features`, `read`, `parse`,
 `bad-runs-tag`, `unbound-step`, `ambiguous-step`, `no-run`, `step-argument`,
 `unknown-target`, `unknown-shape`, `bad-cel`; for HTTP chains `chain-target`,
 `legacy-step-on-base-url`, `chain-mixed-steps`, `chain-runs`, `drive-after-trace`,
-`trace-without-traced-call`, `unused-request-setup`, `chain-precheck`.
+`trace-without-traced-call`, `undefined-var`, `bad-placeholder`,
+`unused-request-setup`, `status-on-poll`, `chain-precheck`.
 
 ## Invariants
 

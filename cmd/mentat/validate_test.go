@@ -746,6 +746,9 @@ func TestValidateUsageListsTheChecksItPerforms(t *testing.T) {
 		"judge backend",
 		"poll durations",
 		"HTTP chains",
+		"placeholders",
+		"saved values",
+		"polls",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("validate --help does not name the %q check it performs\n%s", want, got)
