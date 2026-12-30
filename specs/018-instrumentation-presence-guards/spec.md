@@ -1,9 +1,11 @@
-# 017: Assertions fail when the instrumentation they read is missing
+# 018: Assertions fail when the instrumentation they read is missing
 
 *   **Author:** Antonio Cabrera
 *   **Status:** Proposed. This version was revised after a five-stage
     review: zoom out, comprehension, critic, intermediate zoom out, and
-    implementation readiness.
+    implementation readiness. On 2026-12-30 the plan was re-checked against
+    `main` at `9e4a95f` and renumbered from 017, which `specs/017-http-chains`
+    took.
 *   **Date:** 2026-12-21
 
 --------------------------------------------------------------------------------
@@ -44,12 +46,12 @@ instrumentation it reads is absent.**
 
 ### Assertions that pass on an uninstrumented trace
 
-A scratch probe on unchanged code confirmed all six of the following (see
+A scratch probe on unchanged code confirmed every row of this table (see
 Detailed Implementation Plan, "Pre-change measurement").
 
 | Surface | Comparator | Why it passes | Code |
 |---|---|---|---|
-| `total tokens are under N` | `budgets` | `tokenSum` skips spans without a token attribute, so the total is 0 | `internal/comparator/budgets.go:88-107` |
+| `total tokens are under N` | `budgets` | `tokenSum` adds up `TokensInOut`, which counts a span without a token attribute as 0, so the total is 0 | `internal/comparator/budgets.go:84-96` |
 | CEL `tokens`, aggregate CEL `r.tokens` | `cel`, `aggregate-cel` | They read the same `tokenSum` | `cel.go:132-136`, `aggregate_cel.go:179-184` |
 | `the tool "x" is never called` | `sequence` (tool mode, Forbidden) | Tools are found only on spans whose `gen_ai.operation.name` is `execute_tool`. With none, nothing is forbidden-matched | `sequence.go:62-71, 94-104` |
 | `the tool "x" is called at most N times` | `retries` | Same scan, so the count is 0 | `retries.go:31-45` |
@@ -63,7 +65,7 @@ because each listed tool must appear. Today its message is
 Neighbouring cases already fail loudly and are the model for this change:
 
 *   **Cost:** `costSum` tracks whether any span carried cost, and errors when
-    none did (`budgets.go:184-193`):
+    none did (`costSum`, `budgets.go:147`):
     `budgets: cost not available (no gen_ai.usage.cost_usd attribute); add a pricing table or drop the cost assertion`.
 *   **Unnamed tool span:** an `execute_tool` span without `gen_ai.tool.name` is
     a hard error (`sequence.go:96-100`).
@@ -107,8 +109,8 @@ Goals).
     under Technical Plan, "Error text". That text names the missing keys and
     gives a fix hint.
 *   On a trace that carries the attributes, every step reaches the same verdict
-    with the same reasons as before 017. Existing error messages are unchanged.
-*   A hermetic L3 test in `make ci` proves that each guard turns a passing
+    with the same reasons as before 018. Existing error messages are unchanged.
+*   A hermetic L3 test in `task ci` proves that each guard turns a passing
     scenario red. One e2e row proves the same through `mentat run`.
 *   The step reference documents a positive control for scenarios that expect
     at least one tool call: pair `the tool "x" is never called` with
@@ -196,26 +198,32 @@ Evidence only) holds.
 
 ### Guard 1: token presence, inside `tokenSum`
 
-`tokenSum` gains a `seen` flag, the pattern `costSum` already uses. The flag is
-set when a span carries a non-empty input or output token attribute. If no span
-sets it, `tokenSum` returns the tokens guard error. Present but malformed
-values still return today's parse and range errors, with today's wording.
+`tokenSum` (`budgets.go:86`) calls `TokensInOut` and adds the two counts. It
+has no span loop of its own. The guard adds a private helper,
+`hasTokenUsage(t *trace.Trace) bool`, which is true when any span carries a
+non-empty input or output token attribute. After `TokensInOut` returns without
+an error, `tokenSum` returns the tokens guard error if `hasTokenUsage` is
+false.
+
+The order matters. `TokensInOut` runs first, so its errors keep today's wording
+and win over the guard: malformed values, nested usage that does not match, and
+a broken parent tree (`usage.go`).
 
 The guard lives inside `tokenSum`, not at each caller. All three token
 consumers go through it, so they cannot disagree:
 
 | Caller | Surface |
 |---|---|
-| `budgets.go:47` | `total tokens are under N` |
+| `budgets.go:46` | `total tokens are under N` |
 | `cel.go:133` | CEL `tokens`, bound only when the expression references it |
 | `aggregate_cel.go:180` | aggregate CEL `r.tokens`, bound only for runs that did not fail |
 
-`TokensInOut` (`budgets.go:200`) is not changed. It feeds the `report` package
+`TokensInOut` (`budgets.go:162`) is not changed. It feeds the `report` package
 and `mentatctl` output (`internal/ctl/format.go:22`). It stays lenient, like
 `CostOrZero`, so a report of an uninstrumented run still renders.
 
-A value of `"0"` counts as seen. "Seen" means the attribute is present, not
-that the total is non-zero.
+A value of `"0"` counts as present. The guard asks whether the attribute is
+there, not whether the total is non-zero.
 
 ### Guard 2: gen_ai operation presence, at five call sites
 
@@ -401,7 +409,7 @@ The guard would attach a qualifier to the verdict and leave the result alone.
     *   There is no flag. The change ships under `### Changed` in
         `CHANGELOG.md`, labelled `BREAKING (assertions)` because a suite that
         passed before may now fail.
-    *   Rollback is reverting the 017 commits. No stored data, config or public
+    *   Rollback is reverting the 018 commits. No stored data, config or public
         type changes, so a revert needs no migration.
 *   **Security:** No new exposure. The guards read attributes already present
     in `Evidence.Trace`, and add no I/O and no new data path. Error text quotes
@@ -431,43 +439,48 @@ The guard would attach a qualifier to the verdict and leave the result alone.
 
 ### Pre-change measurement
 
-This was a one-off probe on commit `20e38bf` and is not committed. To
-reproduce it:
+This was a one-off probe on the merge of `main` at `9e4a95f`, and is not
+committed. It replaces an earlier probe on `20e38bf`, which predates the
+rewrite of `tokenSum` that counts nested usage once. To reproduce it:
 
 1.  Copy the tree outside the repo.
-2.  Add a scratch test in `internal/comparator` that calls four comparators on
-    the HTTP-only trace (defined under Phases): `budgets` with
-    `MaxTokens: IntPtr(1000)`, `sequence` in tool mode with `Forbidden: ["delete_db"]`,
-    `sequence` in service mode with the same `Forbidden`, and `retries` with
-    `Max: 1`. Run it and record each verdict and error.
-3.  Apply Guard 1 in `tokenSum`, and Guard 2 at its `sequence.go` and
-    `retries.go` call sites.
-4.  Run `go test -count=1 ./...`.
-5.  Run the scratch test again and record the results.
+2.  Add the comparator tests of Phases 1-4 and the hermetic test of Phase 5.
+    The probe left out three rows that only pin existing behaviour or repeat a
+    covered path: the new `TestBudgetsCompare` row, and the rows added to
+    `TestTokensInOut` and `TestToolSequence_Exported` (the last two were
+    checked by direct calls).
+3.  Run them on the unguarded code, then add both guards at all their call
+    sites and run them again.
+4.  Run `go test ./...`, the linter, and the six mutations under Mutation
+    rehearsal.
 
 Results:
 
-*   **Full hermetic suite:** passed in all 24 packages with the guards applied.
-    No existing test or fixture asserts tokens or tools on an uninstrumented
-    trace, so no result changes, and no existing test covers the guards.
-*   **Unchanged code:**
-    *   `budgets`, `sequence` in tool mode and `retries` each returned
-        `pass=true`, with no error.
-    *   `sequence` in service mode returned
-        `sequence: span[0] ("GET /") missing service.name`.
-*   **With the guards:**
-    *   The same three calls each returned the guard error.
-    *   `sequence` in service mode returned the same error as before.
-*   **CEL call sites:** not applied in the probe. Checked by reading the code
-    instead: every hermetic test that references CEL `tools` or `r.tools` runs
-    on a trace that carries a gen_ai operation (`happyTrace`, `qualEvidence`,
-    `traceWithTools`, the researchbot fixture).
-*   **e2e lane:** not run, because it needs `make harness-up`. Every e2e agent
-    target emits both `gen_ai.operation.name` and usage attributes. These are
-    the researchbot YAML plans and the spans emitted by `EmitLateFlush` and
-    `EmitSentinel` (`tracelab/researchbot/scenarios.go`). The eventflow and
-    checkout features assert only service-sequence steps. So the e2e lane is
-    expected to stay green. Phase 5 is where that is first observed.
+*   **Unchanged code:** on the HTTP-only trace, `tokenSum` returned 0 with no
+    error, and CEL `tokens`, aggregate `r.tokens`, `sequence` with
+    `Forbidden`, `retries`, CEL `tools` and aggregate `r.tools` each returned
+    `pass=true` with no error. `sequence` with `Order` failed with
+    `expected tool "search" not found in order; actual sequence = []`.
+*   **With the guards:** every new test passed. Each surface above returned its
+    guard error, and the service-mode row still passed.
+*   **Full hermetic suite:** all 24 packages that have tests passed with the
+    guards applied. No existing test or fixture changes result.
+*   **Lint:** `golangci-lint run ./internal/...` reported no issues with the
+    guards applied, so `.golangci.yml` needs no new baseline entry.
+*   **Mutations:** each of the six built, passed `go vet`, and turned its
+    listed tests red.
+*   **Coverage:** `internal/comparator` 96.4%, `internal/steps` 93.7%.
+*   **e2e lane:** not run, because it needs `task harness-up`. By reading, every
+    e2e agent target emits both `gen_ai.operation.name` and usage attributes.
+    These are the researchbot YAML plans and the spans emitted by
+    `EmitLateFlush` and `EmitSentinel` (`tracelab/researchbot/scenarios.go`).
+    The eventflow and checkout features assert only service-sequence steps. So
+    the e2e lane is expected to stay green. Phase 5 is where that is first
+    observed.
+*   **triagebot labs:** not run. Their features assert tools and total tokens
+    but are outside `task ci` and the e2e lane. `tracelab/triagebot/EGM.md`
+    lists both the operation and usage attributes on its spans. For
+    `triagebot-langchain`, usage on the exported spans was not confirmed.
 
 ### Phases
 
@@ -512,11 +525,14 @@ Terms used in every phase:
     Run `go test ./internal/comparator/ -run 'TestTokensGuard|TestBudgetsCompare'`.
     Only `TestTokensGuard` row 1 and the new `TestBudgetsCompare` row fail.
 2.  **Green:** `internal/comparator/budgets.go` *(modify)*:
-    *   Add a `seen` flag to `tokenSum`. Inside the span loop, set
-        `seen = true` when a span carries a non-empty input or output token
-        attribute, before parsing the value. A malformed value therefore
-        counts as seen and still returns its parse error.
-    *   After the loop, `if !seen {` return the tokens guard text, unprefixed.
+    *   Add `hasTokenUsage(t *trace.Trace) bool` *(new)*. It returns true at
+        the first span whose input or output token attribute is non-empty.
+    *   In `tokenSum`, after the `TokensInOut` error check and before
+        `addCounts`, add `if !hasTokenUsage(t) {` and return the tokens guard
+        text, unprefixed. Do not put the check in `TokensInOut` or
+        `countTokens`: reports and `mentatctl` use those.
+    *   `hasTokenUsage` needs no nil check. All three callers of `tokenSum`
+        reject or skip a nil trace first.
     *   State the presence rule in `tokenSum`'s doc comment.
 3.  **Add tests that pass with the Step 2 change alone:**
     *   `internal/comparator/cel_test.go` *(modify)*: add `TestCELTokensGuard`
@@ -616,7 +632,7 @@ Terms used in every phase:
 
 #### Phase 5: L3 proof
 
-1.  **Hermetic, in `make ci`:** `internal/steps/instrumentation_guard_test.go`
+1.  **Hermetic, in `task ci`:** `internal/steps/instrumentation_guard_test.go`
     *(create)*. Add `TestInstrumentationGuardsGoRed` *(new)*. For each row:
     *   Build the engine with `eng := runsEngine(t, tr)`
         (`internal/steps/steps_test.go:810`). It stubs the store to return
@@ -668,7 +684,7 @@ Terms used in every phase:
 3.  **Check:**
     *   `go test -cover ./internal/steps/`. The `coverage:` line reports 80%
         or above.
-    *   `make harness-up`, then `go test -tags e2e ./e2e/`. In
+    *   `task harness-up`, then `go test -tags e2e ./e2e/`. In
         `TestOrderflowBadScenariosAreCaught`, the new row passes: `mentat run`
         exits non-zero, and its output contains `tool calls not observable`.
         Every other e2e test passes.
@@ -680,17 +696,18 @@ For each of the six guard units in turn:
 
 | Unit | Mutation | Tests that must fail |
 |---|---|---|
-| `budgets.go`: `tokenSum` | change `if !seen {` to `if false && !seen {` | `TestTokensGuard` row 1; the new `TestBudgetsCompare` row; `TestCELTokensGuard` row 1; `TestAggregateCELTokensGuard` row 1; `TestInstrumentationGuardsGoRed` row 1 |
+| `budgets.go`: `tokenSum` | change `if !hasTokenUsage(t) {` to `if false && !hasTokenUsage(t) {` | `TestTokensGuard` row 1; the new `TestBudgetsCompare` row; `TestCELTokensGuard` row 1; `TestAggregateCELTokensGuard` row 1; `TestInstrumentationGuardsGoRed` row 1 |
 | `sequence.go`: tool branch | delete the whole `if err := requireGenAIOps(…); err != nil { … }` block | `TestSequenceToolsGuard` rows 1-3; `TestInstrumentationGuardsGoRed` row 2 |
 | `retries.go`: `Compare` | delete the whole `requireGenAIOps` `if` block | `TestRetriesToolsGuard` row 1 |
 | `cel.go`: `tools` binding | delete the whole `requireGenAIOps` `if` block | `TestCELToolsGuard` |
 | `aggregate_cel.go`: `tools` binding | delete the whole `requireGenAIOps` `if` block | `TestAggregateCELToolsGuard` |
 | `sequence.go`: `requireGenAIOps` | replace the whole function body with `return nil` | `TestSequenceToolsGuard` rows 1-3; `TestRetriesToolsGuard` row 1; `TestCELToolsGuard`; `TestAggregateCELToolsGuard`; `TestInstrumentationGuardsGoRed` row 2 |
 
-Why these mutations: commenting out the `tokenSum` check leaves `seen` unused,
-and Go refuses to compile. Inserting `return nil` above the helper's loop
-leaves the loop unreachable, and `go vet` reports it. Either would look like a
-red in `go test` without proving the guard.
+Why these mutations: `if false &&` disables the token check but keeps
+`hasTokenUsage` in use, so the linter does not report dead code. Inserting
+`return nil` above the `requireGenAIOps` loop would leave the loop unreachable,
+and `go vet` reports it. That would look like a red in `go test` without
+proving the guard.
 
 For each unit:
 
@@ -722,7 +739,7 @@ For each unit:
 
     | Line | Old line | New line |
     |---|---|---|
-    | 211 | `\| @BT@tokens@BT@ \| int \| total tokens across the trace \|` | `\| @BT@tokens@BT@ \| int \| total tokens across the trace; errors if no span carries @BT@gen_ai.usage.input_tokens@BT@ or @BT@gen_ai.usage.output_tokens@BT@ \|` |
+    | 211 | `\| @BT@tokens@BT@ \| int \| total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error \|` | `\| @BT@tokens@BT@ \| int \| total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error; errors if no span carries @BT@gen_ai.usage.input_tokens@BT@ or @BT@gen_ai.usage.output_tokens@BT@ \|` |
     | 215 | `\| @BT@tools@BT@ \| list(string) \| tool-call names, in call order \|` | `\| @BT@tools@BT@ \| list(string) \| tool-call names, in call order; errors if no span carries @BT@gen_ai.operation.name@BT@ \|` |
 
     In the aggregate-binding paragraph (`steps_cmd.go:218-223`), append one
@@ -732,12 +749,14 @@ For each unit:
     change.
 3.  `docs/steps.md` *(regenerate)*. Run `go generate ./cmd/mentat/`, which runs
     only the docs generator (`steps_cmd.go:3`) and needs no `mockgen`.
-    `cmd/mentat/steps_cmd_test.go:26-32` fails `make ci` if `docs/steps.md` is
-    stale.
+    `cmd/mentat/steps_cmd_test.go:26-33` fails `task ci` if `docs/steps.md` is
+    stale. `specs/017-http-chains` also edits `metadata.go` and regenerates
+    this file. If it lands first, re-check the line numbers in items 1 and 2,
+    and regenerate instead of merging `docs/steps.md` by hand.
 4.  `CHANGELOG.md` *(modify)*. Add an entry under `## [Unreleased]` →
-    `### Changed` (line 103), in the form of the existing BREAKING entry at
-    `CHANGELOG.md:113`. It opens:
-    `**BREAKING (assertions): token and tool assertions error on an uninstrumented trace (017).** A suite that passed before may now fail.`
+    `### Changed` (line 121), in the form of the existing BREAKING entry at
+    `CHANGELOG.md:153`. It opens:
+    `**BREAKING (assertions): token and tool assertions error on an uninstrumented trace (018).** A suite that passed before may now fail.`
     It then covers:
     *   the before and after behaviour of the eight surfaces listed under
         Goals;
@@ -755,45 +774,49 @@ For each unit:
 6.  `docs/superpowers/specs/2026-06-16-trace-behaviour-test-framework-design.md`
     *(modify)*. Below each of lines 90, 115, 462 and 467, add this note, with
     the date of the Phase 6 commit:
-    `> YYYY-MM-DD: The Tracetest adapter is dropped. Spec 017 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.`
+    `> YYYY-MM-DD: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.`
     Lines 44-87 are the original analysis of Tracetest and stay as written.
 7.  `docs/architecture/mentat-architecture.html` *(modify)*:
-    *   Line 231: change the node name to `tracetest adapter (dropped, see spec 017)`
+    *   Line 231: change the node name to `tracetest adapter (dropped, see spec 018)`
         and keep its badges.
     *   Line 232: change the description to
-        `Dropped. Spec 017 adopts Tracetest's lesson instead: assertions error when their instrumentation is absent.`
-    *   Line 385: change the chip to `tracetest: · dropped (017)`.
+        `Dropped. Spec 018 adopts Tracetest's lesson instead: assertions error when their instrumentation is absent.`
+    *   Line 385: change the chip to `tracetest: · dropped (018)`.
     *   Line 460: delete `<li>optional <b>tracetest</b> adapter</li>`.
-    *   Line 466 stays: the legend lists projects Mentat borrows from, and 017
+    *   Line 466 stays: the legend lists projects Mentat borrows from, and 018
         still borrows from Tracetest.
 8.  **Check:** confirm the Mutation rehearsal above passed, then run
-    `make ci`.
+    `task ci`.
 
 #### After merge
 
-*   Add a 017 retrospective to `docs/feature-history.md` *(modify)*. It
+*   Add a 018 retrospective to `docs/feature-history.md` *(modify)*. It
     records the pre-change measurement, the Phase 5 results and the Tracetest
     lesson.
 *   Standing rules live in `CLAUDE.md`, under "Standing rules from shipped
-    features". Add one only if 017 hit a mistake that a written rule would
+    features". Add one only if 018 hit a mistake that a written rule would
     have prevented, and record the mistake in the retrospective.
 
 ### Verification Plan
 
 *   **Format and vet:** `gofmt -l .` prints nothing, and `go vet ./...` is
     clean.
-*   **Lint:** `golangci-lint run` (the repo has a `.golangci.yml`) reports no
-    issues.
-*   **Unit and L3:** `make ci`.
+*   **Lint:** `task lint` reports no issues, with no new baseline entry in
+    `.golangci.yml`. If it stops on `export data version` typecheck errors, the
+    installed linter is older than the local Go: run
+    `GOTOOLCHAIN=go1.26.2 golangci-lint run ./...` instead.
+*   **Unit and L3:** `task ci`.
 *   **Coverage:** each of `internal/comparator` and `internal/steps` reports
     80% or above in the `coverage:` line of
     `go test -cover ./internal/comparator/ ./internal/steps/`.
 *   **Mutation rehearsal:** all six units, as above.
-*   **e2e:** `make harness-up`, then `go test -tags e2e ./e2e/`, with the result
+*   **e2e:** `task harness-up`, then `go test -tags e2e ./e2e/`, with the result
     described in Phase 5.
 *   **Commits:**
     *   Conventional Commits, one per phase, for example
-        `feat(017): token guard in tokenSum`.
+        `feat(018)!: token guard in tokenSum`. Phases 1-4 each change a
+        passing result to an error, so mark them breaking with `!`; the
+        release version bump reads it (`docs/releasing.md`).
     *   Stage files by explicit path (`git add <file>`), never `git add .` or
         `git add -A`.
     *   No AI attribution.
