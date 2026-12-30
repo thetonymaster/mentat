@@ -15,3 +15,12 @@ targets:
     # No time window decides a pass; the poll timeout only turns an open ledger into
     # an error. It must outlast the slowest legitimate flow, backlogs included.
     completeness: { mode: ledger }
+  # The same API for chains (features/chain.feature): each step names its method and path.
+  eventflow-api:
+    adapter: http
+    max_concurrency: 8
+    http:
+      base_url: "http://localhost:8090"
+      headers:
+        Content-Type: application/json
+    completeness: { mode: ledger }

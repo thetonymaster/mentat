@@ -32,7 +32,9 @@ Inputs that select behaviour:
 
 Files:
 - [compose.yaml](./compose.yaml): the whole stack. Host ports: API 8090, Tempo 3210, RabbitMQ UI 15672. `API_PORT`, `TEMPO_PORT`, `RABBIT_UI_PORT` and `IMAGE` override them, so a second copy can run with `docker compose -p <name>`.
-- [mentat.yaml](./mentat.yaml) and [features/orders.feature](./features/orders.feature): the target and its eight scenarios.
+- [mentat.yaml](./mentat.yaml): two targets for the same API. `eventflow` has a fixed method and URL; `eventflow-api` has only a base URL, for chains.
+- [features/orders.feature](./features/orders.feature): eight scenarios of one `POST /orders` each.
+- [features/chain.feature](./features/chain.feature): four chains. Three place an order, save its id, poll `GET /orders/{id}` until the order is finished and check the result; one reads an unknown order.
 - [verify.sh](./verify.sh): shows that the scenarios pass on the healthy app and fail on each injected defect. Needs docker, go, jq and curl.
 
 Spans the scenarios and `verify.sh` depend on. Every span also carries `test.run.id` and `test.scenario`, copied from baggage.
@@ -56,6 +58,7 @@ Spans the scenarios and `verify.sh` depend on. Every span also carries `test.run
 
 ## Invariants
 - **The spans above are the test contract.** Renaming a span, attribute or value, or changing a kind, breaks the feature file and the reasons matched in `verify.sh`. `@invalid` relies on `publish` and `retry` being the only PRODUCER spans.
+- **A `receive` span exists as soon as a consumer takes a message.** So `the service "shipping" is never called` fails before the late shipment is made. To assert the shipment itself, match `shipment.create`.
 - **Trace context and baggage travel in the AMQP headers.** A span started outside the propagated context has no `test.run.id`, so Mentat cannot see it.
 - **The ledger is the completeness contract.** Every publish needs a `route` span with the same `messaging.message.id`; every queue in its `test.ledger.consumers` needs a `process` span with that id, `messaging.destination.name` and outcome `done`; every `receive` needs a `process` child. Mentat's ledger mode refuses a run with a messaging span missing those attributes, so they must never be dropped.
 - **The witness never drops an obligation because a consumer is absent.** It follows delay queues (a TTL that dead-letters through the default exchange) to the queue they feed and drops only queues listed in `WITNESS_IGNORE_QUEUES`. A consumer that is down leaves its item open and the run errors at the poll timeout (60s), which must outlast the slowest legitimate flow, backlogs included.
@@ -84,5 +87,5 @@ Known weaknesses, accepted for a lab target:
 Run from this directory:
 - Unit tests: `go test -race ./...`. The root `go test ./...` and `task ci` do not reach this module.
 - Start the stack: `docker compose up -d --build --wait`, then wait for Tempo, which has no healthcheck: `until curl -fsS localhost:3210/ready; do sleep 1; done`. Stop it: `docker compose down -v`.
-- Scenarios: `go build -C ../.. -o bin/mentat ./cmd/mentat && ../../bin/mentat run -concurrency 8 features/orders.feature`
-- Defect matrix, about 3 minutes: `./verify.sh`
+- Scenarios: `go build -C ../.. -o bin/mentat ./cmd/mentat && ../../bin/mentat run -concurrency 8 features/`
+- Defect matrix, about 4 minutes: `./verify.sh`
