@@ -362,37 +362,19 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 	if !ok {
 		return core.Evidence{}, fmt.Errorf("engine: no driver for adapter %q", t.Adapter)
 	}
-	// The target's resolved run budget bounds this run (feature 003). KillGrace rides
-	// the spec so the driver reaps the process tree without importing config. The run
-	// context derives its deadline from the scenario context and the budget timeout,
-	// so cancellation composes: whichever bound (scenario, budget, poll) fires first
-	// wins. Unbounded is the only way to run without a bound: config.Resolve gives every
-	// other budget a positive Timeout.
+	// The target's resolved run budget bounds this run (feature 003). The run context
+	// derives its deadline from the scenario context and the budget timeout, so
+	// cancellation composes: whichever bound (scenario, budget, poll) fires first wins.
+	// Unbounded is the only way to run without a bound: config.Resolve gives every other
+	// budget a positive Timeout.
 	budget := t.Budget
-	// Only inject OTEL_EXPORTER_OTLP_ENDPOINT when one is configured (FR-006/SC-004).
-	// The shell driver appends spec.Env AFTER os.Environ(), so injecting an empty
-	// value would override the SUT's working ambient endpoint and export nowhere
-	// (audit D4). Absent key ⇒ ambient survives; configured value ⇒ config wins.
-	env := map[string]string{}
-	if e.cfg.OTLPEndpoint != "" {
-		env["OTEL_EXPORTER_OTLP_ENDPOINT"] = e.cfg.OTLPEndpoint
-	}
-	spec := core.RunSpec{
-		Target:  target,
-		Adapter: t.Adapter,
-		Command: append(append([]string{}, t.Command...), args...),
-		Input:   input,
-		HTTP: core.HTTPSpec{
-			URL:     t.HTTP.URL,
-			Method:  t.HTTP.Method,
-			Headers: maps.Clone(t.HTTP.Headers), // a driver may write to its spec; later runs must not see it
-		},
-		Env:       env,
-		KillGrace: budget.KillGrace,
-		// The target's answer-extraction policy (US8), converted from validated
-		// config (pattern precompiled once at load). The shell driver applies it to
-		// stdout; the zero value is whole, so targets without `extract` are unchanged.
-		Extract: t.Extract.Policy(),
+	spec := e.runSpec(target, t)
+	spec.Command = append(append([]string{}, t.Command...), args...)
+	spec.Input = input
+	spec.HTTP = core.HTTPSpec{
+		URL:     t.HTTP.URL,
+		Method:  t.HTTP.Method,
+		Headers: maps.Clone(t.HTTP.Headers), // a driver may write to its spec; later runs must not see it
 	}
 	runID := e.cor.Inject(ctx, &spec)
 	e.logger.InfoContext(ctx, "drive.start", "target", target, "adapter", t.Adapter, "command", spec.Command, "run_id", runID)
@@ -431,6 +413,31 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		return core.Evidence{RunID: runID, Output: res.Output, Failed: true, FailureKind: core.FailureKindResolve, FailureMsg: werr.Error()}, werr
 	}
 	return core.Evidence{RunID: runID, Trace: tr, Output: res.Output}, nil
+}
+
+// runSpec returns the parts of a RunSpec that depend only on the target, shared by single
+// drives and by the calls of a Session.
+func (e *Engine) runSpec(target string, t config.Target) core.RunSpec {
+	// Only inject OTEL_EXPORTER_OTLP_ENDPOINT when one is configured (FR-006/SC-004).
+	// The shell driver appends spec.Env AFTER os.Environ(), so injecting an empty
+	// value would override the SUT's working ambient endpoint and export nowhere
+	// (audit D4). Absent key ⇒ ambient survives; configured value ⇒ config wins.
+	env := map[string]string{}
+	if e.cfg.OTLPEndpoint != "" {
+		env["OTEL_EXPORTER_OTLP_ENDPOINT"] = e.cfg.OTLPEndpoint
+	}
+	return core.RunSpec{
+		Target:  target,
+		Adapter: t.Adapter,
+		Env:     env,
+		// KillGrace rides the spec so the driver reaps the process tree without importing
+		// config.
+		KillGrace: t.Budget.KillGrace,
+		// The target's answer-extraction policy (US8), converted from validated
+		// config (pattern precompiled once at load). The shell driver applies it to
+		// stdout; the zero value is whole, so targets without `extract` are unchanged.
+		Extract: t.Extract.Policy(),
+	}
 }
 
 // acquireSlot waits for one of the target's concurrency slots until run is done.
