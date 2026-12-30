@@ -470,8 +470,8 @@ tree must also build.
 
   Observed on the combined code:
   - Mutations: each of the spec's six built, passed `go vet`, and turned every test the
-    spec lists for it red. Removing the `retries`, CEL or aggregate CEL call site fails only
-    comparator tests: the L3 test in `internal/steps` stays green for those three.
+    spec lists for it red. Each one also turns the L3 test in `internal/steps` red, which
+    drives all eight surfaces; the spec had planned L3 rows for two of them.
   - e2e: the full lane passed, including the new row, where `mentat run` goes red on a target
     with no gen_ai spans. The spec had predicted this only by reading.
   - `triagebot-langchain`: the spec left its usage attributes unconfirmed. Its scripted model
