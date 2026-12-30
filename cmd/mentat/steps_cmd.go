@@ -212,7 +212,7 @@ expression references are bound; the trace-derived ones require a resolved trace
 | @BT@cost@BT@ | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as @BT@tokens@BT@ |
 | @BT@latencyMs@BT@ | int | wall-clock envelope in milliseconds |
 | @BT@errors@BT@ | int | number of ERROR-status spans |
-| @BT@tools@BT@ | list(string) | tool-call names, in call order |
+| @BT@tools@BT@ | list(string) | tool-call names, in call order; errors if no span carries @BT@gen_ai.operation.name@BT@ |
 | @BT@services@BT@ | list(string) | service names, in call order |
 
 **Aggregate binding** (@BT@the runs satisfy@BT@). @BT@runs@BT@ is a list with one
@@ -221,7 +221,7 @@ record per run; each record carries @BT@runId@BT@ (string), @BT@failed@BT@ (bool
 @BT@bodyText@BT@ (string), @BT@answer@BT@ (string), @BT@tokens@BT@ (int),
 @BT@cost@BT@ (double), @BT@errors@BT@ (int), @BT@latencyMs@BT@ (int),
 @BT@tools@BT@ (list(string)), and @BT@services@BT@ (list(string)).
-@BT@tokens@BT@ errors as in the single-run table.
+@BT@tokens@BT@ and @BT@tools@BT@ error as in the single-run table.
 
 Alongside CEL's built-in list macros (@BT@all@BT@, @BT@exists@BT@, @BT@filter@BT@,
 @BT@map@BT@, @BT@size@BT@), these aggregate macros reduce a projected metric

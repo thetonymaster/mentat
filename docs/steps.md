@@ -466,7 +466,7 @@ expression references are bound; the trace-derived ones require a resolved trace
 | `cost` | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as `tokens` |
 | `latencyMs` | int | wall-clock envelope in milliseconds |
 | `errors` | int | number of ERROR-status spans |
-| `tools` | list(string) | tool-call names, in call order |
+| `tools` | list(string) | tool-call names, in call order; errors if no span carries `gen_ai.operation.name` |
 | `services` | list(string) | service names, in call order |
 
 **Aggregate binding** (`the runs satisfy`). `runs` is a list with one
@@ -475,7 +475,7 @@ record per run; each record carries `runId` (string), `failed` (bool),
 `bodyText` (string), `answer` (string), `tokens` (int),
 `cost` (double), `errors` (int), `latencyMs` (int),
 `tools` (list(string)), and `services` (list(string)).
-`tokens` errors as in the single-run table.
+`tokens` and `tools` error as in the single-run table.
 
 Alongside CEL's built-in list macros (`all`, `exists`, `filter`,
 `map`, `size`), these aggregate macros reduce a projected metric

@@ -145,6 +145,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
   An instrumented agent that called no tools still passes the first two. Service steps are
   unaffected, and reports still render traces from non-agent targets.
 
+  **CEL `tools`.** CEL `tools` and aggregate CEL `r.tools` read an empty list on such a
+  trace, so `!("x" in tools)` passed. They now error with the same
+  `tool calls not observable: …`. An instrumented agent that called no tools still gets an
+  empty list, and expressions that do not read `tools` are unaffected. Under `@runs(N)`,
+  one uninstrumented run fails the whole aggregate expression that reads `r.tools`, and
+  `runs.filter(...)` cannot exclude it. Runs that failed are not checked. This also reaches
+  microservice scenarios: an expression that reads `tools` or `r.tools` on a target with no
+  gen_ai spans now errors, so drop the reference there.
+
   The check needs only one gen_ai span, so it does not notice tool spans recorded under
   another operation name. If a scenario expects at least one tool call, add a positive
   control: pair `the tool "x" is never called` with

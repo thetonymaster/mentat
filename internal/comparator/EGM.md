@@ -45,7 +45,7 @@ Shared derivations:
 - A cost assertion with no cost data is an error in `budgets` and CEL. Only `CostOrZero` treats absent cost as 0.
 - A token assertion on a trace where no span carries `gen_ai.usage.input_tokens` or `gen_ai.usage.output_tokens` is an error in `budgets`, `cel` and `aggregate-cel`. The guard is in `tokenSum`, which all three use. A value of `0` counts as present, and malformed or mismatched usage keeps its own error.
 - `TokensInOut` stays lenient: a trace without usage is 0 in and 0 out, because reports and `mentatctl` must still render that run.
-- A tool assertion on a trace where no span carries `gen_ai.operation.name` is an error in `sequence` (tool mode) and `retries`. The guard is `requireGenAIOps`; one such span anywhere in the forest satisfies it, so an instrumented run with no tool calls is a real zero. Service mode is not guarded.
+- A tool assertion on a trace where no span carries `gen_ai.operation.name` is an error in `sequence` (tool mode), `retries`, `cel` (`tools`) and `aggregate-cel` (`r.tools`). The guard is `requireGenAIOps`, called before each tool scan; one such span anywhere in the forest satisfies it, so an instrumented run with no tool calls is a real zero. Service mode is not guarded.
 - `ToolSequence` stays lenient: a trace without gen_ai operations is an empty list, because reports derive it for non-agent targets too.
 - An `execute_tool` span without a tool name, or any span without `service.name` when services are read, is an error. In a selector, a missing attribute is just a non-match.
 - With a `SpanSource`, these are errors: no matching span, more than one match for `QuantOne`, a `QuantNth` index out of range, a selected span without the source attribute, and the `status` matcher.
