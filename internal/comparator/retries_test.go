@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/thetonymaster/mentat/internal/core"
+	"github.com/thetonymaster/mentat/internal/trace"
 )
 
 func TestRetriesName(t *testing.T) {
@@ -115,6 +116,48 @@ func TestRetriesCompare(t *testing.T) {
 				if !strings.Contains(joined, tt.wantReason) {
 					t.Fatalf("reasons %q do not contain %q", joined, tt.wantReason)
 				}
+			}
+		})
+	}
+}
+
+// TestRetriesToolsGuard proves a retry ceiling cannot pass when no span carries
+// gen_ai.operation.name, while a real zero-tool run still can.
+func TestRetriesToolsGuard(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		tr         *trace.Trace
+		wantErrSub string // empty means pass with no error
+	}{
+		{
+			name:       "uninstrumented trace errors",
+			tr:         httpOnlyTrace(),
+			wantErrSub: toolsGuardText,
+		},
+		{
+			name: "instrumented agent that called no tools passes",
+			tr:   traceWithTools(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := NewRetries().Compare(context.Background(), core.Evidence{Trace: tt.tr}, RetriesExpectation{Tool: "search", Max: 1})
+			if tt.wantErrSub == "" {
+				if err != nil || !got.Pass {
+					t.Fatalf("got Pass=%v reasons=%v err=%v, want a pass with no error", got.Pass, got.Reasons, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("got Pass=%v reasons=%v with no error, want error containing %q", got.Pass, got.Reasons, tt.wantErrSub)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrSub) || got.Pass {
+				t.Fatalf("got Pass=%v err=%q, want an error containing %q", got.Pass, err, tt.wantErrSub)
+			}
+			if strings.HasPrefix(err.Error(), "retries: ") {
+				t.Fatalf("err = %q: the step layer adds the comparator name, so the guard must not", err)
 			}
 		})
 	}

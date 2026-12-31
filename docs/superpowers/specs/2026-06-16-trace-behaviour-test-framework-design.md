@@ -97,6 +97,8 @@ lost.
    produce. Survives the SUT starting its own root trace, which `traceparent` alone
    does not (Section 5).
 
+> 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
+
 ## 4. Architecture
 
 ```
@@ -126,6 +128,8 @@ Engine  -- scenario lifecycle: configure -> drive -> fetch -> compare -> report
    v
 Reporter -- godog JUnit + console, enriched with comparator verdict reasons
 ```
+
+> 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
 
 **Key invariant:** a comparator takes the run **`Evidence`** (the in-memory
 `Trace` plus the driver-captured `Output`) + an `Expectation` and returns a
@@ -462,11 +466,16 @@ dev/test infrastructure only.
 5. **Breadth:** **grpc / mcp** adapters + optional **tracetest** adapter for teams
    already invested in Tracetest test definitions.
 
+> 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
+
 ## 14. Decisions made (with rationale)
 
 - **Own Go engine; Tempo behind a pluggable `TraceStore`; Tracetest optional.**
   Tracetest has no Go SDK or plugin interface; TraceQL is stronger for structure;
   sequence/semantic are ours regardless. (Section 3.)
+
+  > 2026-12-30: The Tracetest adapter is dropped. Spec 018 adopts its lesson instead: an assertion must not pass when the instrumentation it reads is absent.
+
 - **Generic driver + adapters; external SUT.** Maximizes reuse as a framework;
   users register adapters. A deterministic fake-agent fixture covers our own tests.
 - **Hybrid authoring.** Inline Gherkin for common cases, sidecar YAML for complex

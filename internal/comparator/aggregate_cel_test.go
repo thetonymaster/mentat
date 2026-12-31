@@ -554,3 +554,75 @@ func TestAggregateToolBindingError(t *testing.T) {
 		t.Fatalf("expected a hard error from toolSequence on a tool span missing its name")
 	}
 }
+
+// TestAggregateCELTokensGuard: one non-failed run without usage fails the whole
+// expression, while a failed run binds no tokens and so never reaches the guard.
+func TestAggregateCELTokensGuard(t *testing.T) {
+	t.Parallel()
+	const expr = `runs.filter(r, !r.failed).all(r, r.tokens < 100)`
+	tests := []struct {
+		name       string
+		runB       core.Evidence
+		wantErrSub string
+	}{
+		{name: "non-failed run without usage", runB: core.Evidence{RunID: "b", Trace: httpOnlyTrace()}, wantErrSub: tokensGuardText},
+		{name: "failed run is skipped", runB: failedEvidence("b", core.FailureKindDriver)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			evs := []core.Evidence{{RunID: "a", Trace: tokenTrace(10, 5)}, tt.runB}
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), evs, AggregateCELExpectation{Expr: expr})
+			if tt.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("Aggregate: verdict = %+v, error = %v, want an error containing %q", v, err, tt.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Aggregate: %v", err)
+			}
+			if !v.Pass {
+				t.Fatalf("Aggregate: want pass, got reasons %v", v.Reasons)
+			}
+		})
+	}
+}
+
+// TestAggregateCELToolsGuard: one non-failed run with no gen_ai operation fails the whole
+// expression that reads r.tools. An expression that does not read it never reaches the
+// guard, and an instrumented run that called no tools still reads a real empty list.
+func TestAggregateCELToolsGuard(t *testing.T) {
+	t.Parallel()
+	uninstrumented := core.Evidence{RunID: "a", Trace: httpOnlyTrace(), Output: core.Output{Status: 200}}
+	tests := []struct {
+		name       string
+		expr       string
+		evs        []core.Evidence
+		wantErrSub string
+	}{
+		{name: "tools referenced", expr: `runs.all(r, !("x" in r.tools))`, evs: []core.Evidence{uninstrumented}, wantErrSub: "binding tools: " + toolsGuardText},
+		{name: "one uninstrumented run among healthy ones", expr: `runs.all(r, !("x" in r.tools))`, evs: []core.Evidence{evidence("search"), uninstrumented}, wantErrSub: "binding tools: " + toolsGuardText},
+		{name: "failed run is skipped", expr: `runs.filter(r, !r.failed).all(r, !("x" in r.tools))`, evs: []core.Evidence{evidence("search"), failedEvidence("b", core.FailureKindDriver)}},
+		{name: "tools not referenced", expr: `runs.all(r, r.status == 200)`, evs: []core.Evidence{uninstrumented}},
+		{name: "instrumented agent called no tools", expr: `runs.all(r, size(r.tools) == 0)`, evs: []core.Evidence{evidence()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := NewAggregateCEL(nil).Aggregate(context.Background(), tt.evs, AggregateCELExpectation{Expr: tt.expr})
+			if tt.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("Aggregate(%q): verdict = %+v, error = %v, want an error containing %q", tt.expr, v, err, tt.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Aggregate(%q): %v", tt.expr, err)
+			}
+			if !v.Pass {
+				t.Fatalf("Aggregate(%q): want pass, got reasons %v", tt.expr, v.Reasons)
+			}
+		})
+	}
+}
