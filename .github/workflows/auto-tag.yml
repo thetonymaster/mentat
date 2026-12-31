@@ -11,16 +11,17 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: auto-tag
-  cancel-in-progress: false
-
 jobs:
   tag:
     # The event check matters: a fork's pull request from a branch named main also
     # matches the branches filter above.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
+    # On the job, not the workflow: a run that the condition above skips must not replace
+    # a pending run that would tag.
+    concurrency:
+      group: auto-tag
+      cancel-in-progress: false
     permissions:
       contents: write  # push the version commit and the tag
       actions: write   # start the release workflows

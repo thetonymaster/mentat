@@ -5,7 +5,7 @@ name: plugin-release
 on:
   push:
     tags: ['mentat--v*']
-  workflow_dispatch:  # run it on a tag, not a branch: the check job rejects any other ref
+  workflow_dispatch:  # run it on a tag, not a branch: the check job rejects branches
 
 permissions:
   contents: read
@@ -14,6 +14,13 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # A manual run can pick a branch, even one named like a tag.
+      - name: ref is a tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "expected a tag, got $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
