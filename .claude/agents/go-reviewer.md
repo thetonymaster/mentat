@@ -24,10 +24,14 @@ The spawning prompt says `pair` or `gate` (default `gate` if absent).
 cat ./CLAUDE.md
 git diff            # pair: working tree
 git diff --cached   # gate: staged
-go vet ./... 2>&1 || true
-gofmt -l .          # any output = unformatted files
+scripts/verify.sh ./<pkg>...   # the packages in the diff
 ```
-For gate, also run the coverage gate on changed packages (see <checklist>).
+If the prompt names packages, limit the diff to them (`git diff -- <paths>`): the rest may
+belong to agents that are still working. A `VERIFY: BLOCKED` verdict is not a finding
+against this diff unless the diff changed an API that the broken package uses.
+`verify.sh` tests the working tree, not the index. For gate, if `git status` shows
+unstaged or untracked files in those packages, say that the result covers them too.
+Put temporary files in a directory of your own from `mktemp -d`, never at a fixed path.
 </bootstrap>
 
 <checklist>
@@ -45,13 +49,12 @@ Audit against these, in priority order. Cite `file:line`.
 **Testing (BLOCK in gate if missing):**
 5. New/changed behaviour without a test; tests not table-driven where multi-case.
 6. Hand-rolled fakes where call/argument verification matters (should be uber gomock).
-7. Touched package **< 80%** coverage:
-   `go test ./<pkg>/ -coverprofile=/tmp/c.out && go tool cover -func=/tmp/c.out | tail -1`.
+7. Touched package **< 80%** coverage (`scripts/verify.sh` reports it).
 8. New comparator/matcher without an L3 meta-test proving red-on-bad.
 9. Error-path not asserted (malformed input must yield an error, not a false pass).
 
 **Go hygiene (FLAG):**
-10. `gofmt`/`go vet` not clean; `panic` in library code; errors that don't name the
+10. `gofmt`/`go vet`/lint not clean; `panic` in library code; errors that don't name the
     concrete failure; oversized files doing too much.
 
 **Process (BLOCK in gate):**
