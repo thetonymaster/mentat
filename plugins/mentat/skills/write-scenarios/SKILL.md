@@ -53,8 +53,9 @@ user cares about, pick the strictest step that still allows every correct run:
 - **Outcome**: result, status, JSON body. `the result means` calls an LLM judge: it costs
   money and sends the output to that provider, so ask before adding the first one.
 - **Variance**: a non-deterministic agent needs `@runs(N)` with `the runs satisfy`, which
-  judges the rate over N runs. One lucky run proves nothing. Give it a scenario of its
-  own: with N above 1, every other assertion step is an error, and HTTP chains refuse it.
+  judges the rate over N runs. One lucky run proves nothing. Start from the second
+  scenario in [`assets/agent/features/agent.feature`](assets/agent/features/agent.feature):
+  with N above 1, every other assertion step is an error, and HTTP chains refuse it.
 
 An absence (`never called`, `no span matching`) also passes when the span was renamed.
 Pair it with a presence check on the same kind of span.

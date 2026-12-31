@@ -9,3 +9,11 @@ Feature: Agent behaviour
     And total tokens are under 5000
     And no span has status "ERROR"
     And the result contains "revenue"
+
+  # Judges the rate over ten runs, so its only assertion is on the runs together.
+  # The measured rate is in the JSON report (--report-json), on a pass too.
+  @runs(10)
+  Scenario: mentions revenue in at least nine runs of ten
+    Given the agent target "my-agent"
+    When I run the agent with prompt "Summarize Q3 revenue"
+    Then the runs satisfy "rate(r, r.answer.contains('revenue')) >= 0.9"
