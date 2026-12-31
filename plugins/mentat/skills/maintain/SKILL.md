@@ -43,10 +43,13 @@ To re-judge a changed scenario without driving the SUT again, replay a stored ru
 
 ## A scenario is flaky
 
-Rerun it enough to know its rate. To measure one, copy the scenario, tag the copy
-`@runs(N)`, and replace its assertions with `the runs satisfy`: every single-run step, such
-as `the result contains`, is an error when N is above 1. HTTP chains refuse N above 1, so
-repeat the whole `mentat run` for those.
+Repeat `mentat run` on the unchanged scenario enough times to know its failure rate. This
+works for every scenario.
+
+When the failing assertion can be written in CEL over the run records (`mentat steps` lists
+their fields; spans are not among them), one run can measure the rate instead: copy the
+scenario, tag the copy `@runs(N)`, and use only `the runs satisfy` in it. With N above 1
+every single-run step is an error, and HTTP chains refuse to run.
 
 Then compare a good run with a bad one, using what the failing step judges: the answer,
 body and status for result and response steps, the trace for the rest.
