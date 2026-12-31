@@ -24,7 +24,8 @@ Decide who is wrong before changing anything: the SUT, the scenario, or the plum
 
    ```bash
    mentatctl agent trace <run-id>          # the span forest
-   mentatctl agent tools <run-id>          # tool calls; for services: mentatctl service services
+   mentatctl agent tools <run-id>          # tool calls, in order
+   mentatctl service services <run-id>     # service calls, in order
    mentatctl agent diff <good-id> <bad-id> # what changed between two runs
    ```
 
@@ -39,12 +40,15 @@ To re-judge a changed scenario without driving the SUT again, replay a stored ru
 
 ## A scenario is flaky
 
-Rerun it enough to know its rate (`@runs(N)` with `the runs satisfy` measures one), and
-compare a good run with a bad one using `diff`.
+Rerun it enough to know its rate: `@runs(N)` with `the runs satisfy` measures one. HTTP
+chains refuse `@runs(N)` above 1, so repeat the whole `mentat run` for those. Then compare
+a good run with a bad one, using what the failing step judges: the answer, body and status
+for result and response steps, the trace for the rest. `diff` compares only the order of
+calls, so compare other spans and attributes with `trace`.
 
-- **The verdict changes but the traces match:** the evidence was incomplete. Fix
-  completeness, not the assertion.
-- **The traces differ:** the SUT varies. If every variant is acceptable, assert the
+- **A trace step changes verdict because spans are missing that the SUT did emit:** the
+  evidence was incomplete. Fix completeness, not the assertion.
+- **The output or the behaviour differs:** the SUT varies. If every variant is acceptable, assert the
   property they share. If only a rate is acceptable, assert the rate.
 
 Retrying until green hides both causes.
