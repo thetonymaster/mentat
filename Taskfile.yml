@@ -128,3 +128,27 @@ tasks:
         msg: "HEAD is not origin/main: release from an up-to-date main"
     cmds:
       - cog bump --auto {{.CLI_ARGS}}
+
+  plugin-check:
+    desc: Validate the skills marketplace, the plugin and its starter files
+    vars:
+      ASSETS: plugins/mentat/skills/write-scenarios/assets
+    cmds:
+      - claude plugin validate --strict .
+      - claude plugin validate --strict plugins/mentat
+      - go run ./cmd/mentat validate --config {{.ASSETS}}/agent/mentat.yaml {{.ASSETS}}/agent/features
+      - go run ./cmd/mentat validate --config {{.ASSETS}}/service/mentat.yaml {{.ASSETS}}/service/features
+
+  plugin-version:
+    desc: Print the next version of the skills plugin
+    cmds:
+      - cog --config plugins/cog.toml bump --auto --package mentat --dry-run {{.CLI_ARGS}}
+
+  # Commits and tags locally; plugins/cog.toml prints the push command that publishes.
+  plugin-release:
+    desc: Bump the skills plugin, commit its changelog and tag it (does not push)
+    preconditions:
+      - sh: git fetch -q origin main && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+        msg: "HEAD is not origin/main: release from an up-to-date main"
+    cmds:
+      - cog --config plugins/cog.toml bump --auto --package mentat {{.CLI_ARGS}}

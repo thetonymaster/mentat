@@ -1,0 +1,8 @@
+tempo: { endpoint: "http://localhost:3200" }  # where Mentat reads traces
+otlpEndpoint: "http://localhost:4318"         # where the spawned agent writes spans
+poll: { interval: "200ms", stableFor: 3, timeout: "30s" }
+run_timeout: 5m
+targets:
+  my-agent:
+    adapter: shell
+    command: ["./bin/my-agent"]  # Mentat appends --scenario <name> or --prompt <text>

@@ -1,0 +1,16 @@
+{
+  "name": "mentat",
+  "description": "Skills for testing AI agents and microservices with Mentat, the trace-based behaviour test framework",
+  "owner": {
+    "name": "Antonio Cabrera",
+    "url": "https://github.com/thetonymaster"
+  },
+  "plugins": [
+    {
+      "name": "mentat",
+      "source": "./plugins/mentat",
+      "description": "Write, extend and maintain Mentat behaviour tests for AI agents and microservices",
+      "category": "testing"
+    }
+  ]
+}

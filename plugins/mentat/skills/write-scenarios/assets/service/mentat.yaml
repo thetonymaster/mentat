@@ -1,0 +1,9 @@
+tempo: { endpoint: "http://localhost:3200" }  # where Mentat reads traces
+poll: { interval: "200ms", stableFor: 3, timeout: "30s" }
+targets:
+  my-service:
+    adapter: http
+    http:
+      base_url: "http://localhost:8080"  # each step names its own method and path
+      headers:
+        Content-Type: application/json

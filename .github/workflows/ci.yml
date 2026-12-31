@@ -76,6 +76,20 @@ jobs:
             exit 1
           fi
 
+  # Checks the skills plugin, and that its starter files are valid for this Mentat.
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.55.0
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358  # keep in step with plugin-release.yml
+      - run: task plugin-check
+
   # Builds the release archives without publishing, so a broken release config fails
   # here and not after a tag has been pushed.
   release-snapshot:
