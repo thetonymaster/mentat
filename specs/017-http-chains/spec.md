@@ -1,7 +1,8 @@
 # Chained HTTP requests in a Mentat scenario
 
 *   **Author:** Antonio Cabrera ("Q" in this document)
-*   **Status:** Proposed, revision 2 (after the consolidated review)
+*   **Status:** Implemented 2026-12-30 (tickets #66 to #73), from revision 2. See
+    [Deviations](#deviations).
 *   **Date:** 2026-12-21
 *   **Review:** [review/consolidated_review_report.md](./review/consolidated_review_report.md).
     Action items are cited as C1–C26.
@@ -149,6 +150,59 @@ only how a request is sent.
 *   **D6. The chain is built in the core, not in a custom driver** (Alternative
     A). Q decided this on 2026-12-21.
 
+## Deviations
+
+What was built differs from the text of this document as follows. The reasons and the
+smaller choices are in [research.md](./research.md), under each ticket.
+
+*   **Engine (#67, #68).**
+    *   `BeginSession` also takes a context, which `Correlator.Inject` needs.
+    *   `http.base_url` with an empty fragment (`http://h#`) is rejected too.
+    *   A chain step cannot set `Host`, `Content-Length`, `Transfer-Encoding`, `Trailer`,
+        `Connection` or `Upgrade`. The HTTP client drops the first four, and can quote the
+        value of the other two in an error.
+    *   The engine itself refuses an existing drive step on a `base_url` target.
+    *   A password in a target's URL is hidden in errors and in the log. A path that does not
+        parse, such as `/a%zz`, is refused before the request.
+*   **Setup steps (#68).**
+    *   `the next response has status NNN` refuses every status below 100, not only 000.
+    *   The existing findings `unbound-step`, `ambiguous-step` and `step-argument`, and the
+        report, also hide header values. godog's console output does not: it prints each
+        step as written.
+    *   Only a header step written as defined shows its name. Any other step text that
+        contains both `request` and `header`, or words up to two letters away from them, is
+        replaced by
+        `<redacted: a step about a request header>`, because a mistyped step can hold the
+        value anywhere. This also hides some steps that hold no secret.
+*   **Lazy fetch (#69).** `chainCEL` returns a struct that embeds `ChainCEL`, because of
+    the `ireturn` linter. `the run satisfies` asks `NeedsTrace` only inside a chain.
+*   **Pre-check (#70).**
+    *   `legacy-step-on-base-url` covers every existing drive step. In a chain scenario such
+        a step is `chain-mixed-steps` only.
+    *   `drive-after-trace` needs a request before the assertion.
+    *   No finding class covers a path without a leading `/`, a declared status below 100, or
+        poll durations out of range: §5 defines none. `mentat validate` passes them, and only
+        a run finds them. This also settles the scope of #70.
+    *   A chain finding replaces the `no-run` or `unknown-target` finding of the same line.
+*   **Saved values (#71, #72).**
+    *   `CompileValue` accepts any result type; the selection rule limits it.
+    *   A path segment that a placeholder makes `.`, `..` or empty is an error.
+    *   In a header value, an error quotes only the `{{` of a malformed placeholder.
+*   **Poll (#72).**
+    *   The code is in `internal/steps/poll.go`.
+    *   No attempt starts at the deadline, so `every 200ms within 1s` makes 5 attempts, not
+        ⌊within/every⌋+1 = 6.
+    *   The step refuses a condition that does not compile before the first request, also
+        when the pre-check did not run.
+    *   Guard (g) polls `GET /orders/7`, not `GET /things/7`.
+*   **Eventflow (#73).**
+    *   The `want` texts of the new `CASES` rows are longer than in item 23:
+        `forbidden service "shipping" was called`, and
+        `{\"status\": \"rejected\"}" not a subset of got`. A ledger timeout names `shipping`
+        too, so the short text could match a failure that is not causal.
+    *   Eventflow does not trace `GET /orders/{id}`, so its trace could not show a poll in any
+        case. That attempts carry no run id was checked on the requests themselves.
+
 ## Open Questions
 
 *   **Q1. Auth in the real system.** Is it a fixed header, which target headers
@@ -217,9 +271,12 @@ only how a request is sent.
         *   asserts that the service `shipping` is never called.
 
         The last assertion fails. It is a causal check: no change to a timeout
-        makes it pass. Under `late_ship_unpaid` it relies on the ledger wait
+        makes it pass. ~~Under `late_ship_unpaid` it relies on the ledger wait
         bringing the delayed shipment into the forest. This is inferred from
-        `correlate.go:307-328`, and `verify.sh` confirms it.
+        `correlate.go:307-328`, and `verify.sh` confirms it.~~ The ledger wait does
+        bring the shipment in, but `verify.sh` does not show it: with shipping idle,
+        the assertion already fails on the span of the message pickup (Deviations,
+        #73).
     *   **`oversell`, sold-out chain.** The chain uses the `sold-out` SKU and
         asserts that the final body contains `{"status": "rejected"}`. The order
         ends `shipped`, so that assertion fails.
@@ -1523,8 +1580,8 @@ the go-coder agent.
         `SettleRaw: "0s"` matters: with no completeness block an http target
         settles for 5s (`config.go:194-197`), longer than the correlator's 1s
         timeout, and guard (a) would fail before any mutation.
-    *   **Store:** a hand-written `recordingStore` implementing all four
-        `core.TraceStore` methods (`core.go:297-311`): `Query`, `FetchPayload`,
+    *   **Store:** a `recordingStore` behind the generated `MockTraceStore`, which
+        delegates all four `core.TraceStore` methods (`core.go:297-311`): `Query`, `FetchPayload`,
         `DecodePayload` and `Caps`.
         *   It holds `map[string]*trace.Trace` under a mutex. Each method takes
             the lock, builds `store.NewInMemStore(m)` over the map, and
@@ -1534,8 +1591,7 @@ the go-coder agent.
         *   The `httptest` handler reads `test.run.id` from each request's
             `baggage` header and appends one root span, named after the
             request (for example `POST /things`), to that run's trace.
-        *   A hand-written stub fits here because these tests check spans, not
-            call counts.
+        *   The mock accepts any number of calls, because these tests check spans.
     *   **Request log:** the handler also counts requests that carry
         `test.run.id`.
     *   **Guard (g) server:** `GET /things/7` keeps a counter and answers

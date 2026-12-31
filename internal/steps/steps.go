@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +70,21 @@ type world struct {
 	// so no new scenario starts a judge call. Both are wired at the composition root.
 	budget *report.Budget
 	abort  context.CancelFunc
+	// sess is the scenario's HTTP chain, created by its first chain drive step and nil in
+	// a scenario without one. calls counts the chain's calls; errors name a call by it.
+	sess  *engine.Session
+	calls int
+	// pendingHeaders and pendingStatus shape the next call only, which clears them. A zero
+	// pendingStatus declares nothing.
+	pendingHeaders map[string]string
+	pendingStatus  int
+	// vars are the values that `I save` steps took from responses. Like the rest of the
+	// world they end with the scenario.
+	vars map[string]string
+	// now and sleep are the clock of a poll; nil means the real one. sleep returns early,
+	// with an error, when its context ends.
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // Initializer binds the v1 grammar; results go to a discarded collector.
@@ -95,6 +111,25 @@ func InitializerWithCollector(eng *engine.Engine, col *report.Collector) (func(*
 // scenario happens to use the phrase: a defect in the extension surface must stop the
 // suite before any SUT is driven, not produce one mysterious red scenario.
 func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *report.Budget, abort context.CancelFunc) (func(*godog.ScenarioContext), error) {
+	return initializer(eng, col, budget, abort)
+}
+
+// initOption changes the world of each scenario before its first step. Tests use it.
+type initOption func(*world)
+
+// withClock replaces the clock of polls.
+func withClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) initOption {
+	return func(w *world) { w.now, w.sleep = now, sleep }
+}
+
+func (w *world) with(opts []initOption) *world {
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
+}
+
+func initializer(eng *engine.Engine, col *report.Collector, budget *report.Budget, abort context.CancelFunc, opts ...initOption) (func(*godog.ScenarioContext), error) {
 	// Phrases are resolved ONCE per initializer, not per scenario: the contributed
 	// set is a property of the engine, and re-resolving it per scenario would invite
 	// it to differ between them.
@@ -105,9 +140,14 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 	// Prepared once: the step-argument agreement check for every built-in row plus
 	// this engine's contributed phrases.
 	stepArgs := newStepArguments(resolved)
+	pats, err := stepPatternsFor(resolved)
+	if err != nil {
+		return nil, err
+	}
+	targets := eng.TargetModes()
 
 	return func(sc *godog.ScenarioContext) {
-		w := &world{eng: eng, col: col, budget: budget, abort: abort}
+		w := (&world{eng: eng, col: col, budget: budget, abort: abort}).with(opts)
 
 		// Registration is table-driven: registerSteps binds every pattern in the
 		// stepDefs metadata table (metadata.go), which is the single source of truth
@@ -145,6 +185,9 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 			if err := w.precompileScenario(scenario.Steps); err != nil {
 				return ctx, err
 			}
+			if err := precheckChain(eng, pats, targets, scenario); err != nil {
+				return ctx, err
+			}
 			if err := w.precheckShapePatterns(scenario.Steps); err != nil {
 				return ctx, err
 			}
@@ -160,28 +203,33 @@ func InitializerWithBudget(eng *engine.Engine, col *report.Collector, budget *re
 		})
 
 		sc.After(func(ctx context.Context, scenario *godog.Scenario, stepErr error) (context.Context, error) {
-			v := core.Verdict{Pass: stepErr == nil, Detail: w.lastDetail, Judge: w.lastJudge, Qualifiers: w.lastQualifiers}
-			if stepErr != nil {
-				v.Reasons = []string{stepErr.Error()}
-			}
-			// report.Derive is an observer and never fails a scenario (audit A8):
-			// a derivation problem yields a DerivationNote on the entry, not an
-			// error. The verdict comes only from stepErr, so the hook returns nil.
-			sr := report.Derive(scenario.Name, scenario.Uri, tagNames(scenario.Tags), v, w.evs, w.eng.Pricing())
-			w.col.Append(sr)
-			// Post-scenario judge budget (US6): account this scenario's completed judge
-			// cost. On a trip (or an unpriceable usage) abort the suite context so the
-			// next scenario starts no new judge call — in-flight votes already finished.
-			// The scenario verdict itself is untouched (the hook still returns nil): the
-			// budget gates SUBSEQUENT scenarios, it does not retroactively fail this one.
-			if w.budget != nil {
-				if err := w.budget.Add(sr); err != nil && w.abort != nil {
-					w.abort()
-				}
-			}
+			w.report(scenario, stepErr)
 			return ctx, nil
 		})
 	}, nil
+}
+
+// report records the scenario's result and charges its judge spend to the budget.
+func (w *world) report(scenario *godog.Scenario, stepErr error) {
+	v := core.Verdict{Pass: stepErr == nil, Detail: w.lastDetail, Judge: w.lastJudge, Qualifiers: w.lastQualifiers}
+	if stepErr != nil {
+		v.Reasons = []string{redactHeaderValues(stepErr.Error(), scenario.Steps)}
+	}
+	// report.Derive is an observer and never fails a scenario (audit A8):
+	// a derivation problem yields a DerivationNote on the entry, not an
+	// error. The verdict comes only from stepErr, so the hook returns nil.
+	sr := report.Derive(scenario.Name, scenario.Uri, tagNames(scenario.Tags), v, w.evs, w.eng.Pricing())
+	w.col.Append(sr)
+	// Post-scenario judge budget (US6): account this scenario's completed judge
+	// cost. On a trip (or an unpriceable usage) abort the suite context so the
+	// next scenario starts no new judge call — in-flight votes already finished.
+	// The scenario verdict itself is untouched (the hook still returns nil): the
+	// budget gates SUBSEQUENT scenarios, it does not retroactively fail this one.
+	if w.budget != nil {
+		if err := w.budget.Add(sr); err != nil && w.abort != nil {
+			w.abort()
+		}
+	}
 }
 
 // tagNames extracts the Name field from godog PickleTag slice.
@@ -193,7 +241,18 @@ func tagNames(tags []*messages.PickleTag) []string {
 	return out
 }
 
-func (w *world) target_(name string) error { w.target = name; return nil }
+// errNoTarget is what every drive step returns before a target step ran.
+var errNoTarget = errors.New("no target set; use a Given ... target step first")
+
+func (w *world) target_(name string) error {
+	// A chain sends every request to the target it began on, so a later target step would
+	// be ignored by the sends and believed by the assertions.
+	if w.sess != nil {
+		return fmt.Errorf(`target %q: this scenario already sends its requests to %q; use one target step, before the first request`, name, w.target)
+	}
+	w.target = name
+	return nil
+}
 
 func (w *world) runScenario(name string) error { return w.drive([]string{"--scenario", name}, "") }
 func (w *world) runPrompt(p string) error      { return w.drive([]string{"--prompt", p}, "") }
@@ -245,7 +304,10 @@ func (w *world) requireBodyAdapter() error {
 
 func (w *world) drive(args []string, input string) error {
 	if w.target == "" {
-		return fmt.Errorf("no target set; use a Given ... target step first")
+		return errNoTarget
+	}
+	if w.sess != nil {
+		return errMixedDrive
 	}
 	n := w.n
 	if n < 1 {
@@ -271,7 +333,14 @@ func (w *world) drive(args []string, input string) error {
 // value/semantic matches, lower-bound counts) — its verdict never gains the
 // ingestion-window qualifier.
 func (w *world) check(name string, exp core.Expectation) error {
-	return w.checkExp(name, exp, false)
+	return w.checkExp(name, exp, false, true)
+}
+
+// checkOutput runs a comparator that reads only the driver's output, so in a chain it
+// neither waits for the trace nor ends the sends. Its row is marked outputOnly. Late spans
+// cannot falsify it, so it is never completeness-sensitive.
+func (w *world) checkOutput(name string, exp core.Expectation) error {
+	return w.checkExp(name, exp, false, false)
 }
 
 // checkSensitive runs a completeness-SENSITIVE single-run comparator (absence,
@@ -280,7 +349,7 @@ func (w *world) check(name string, exp core.Expectation) error {
 // non-strict) target the engine attaches the qualifier; the join is the engine's,
 // not the comparator's (invariant #1).
 func (w *world) checkSensitive(name string, exp core.Expectation) error {
-	return w.checkExp(name, exp, true)
+	return w.checkExp(name, exp, true, true)
 }
 
 // checkExp resolves and runs a single-run comparator through the engine, which
@@ -292,12 +361,20 @@ func (w *world) checkSensitive(name string, exp core.Expectation) error {
 // which assertions such as `the result equals ""` accept, so the scenario would pass
 // having observed nothing. That guard precedes the @runs one, whose message says only
 // the first run is evaluated, which is untrue when there is none.
-func (w *world) checkExp(name string, exp core.Expectation, sensitive bool) error {
+//
+// needTrace says whether the comparator reads the trace. In a chain that is what fetches
+// it, so a check that does not leaves the chain open for another send.
+func (w *world) checkExp(name string, exp core.Expectation, sensitive, needTrace bool) error {
 	if len(w.evs) == 0 {
 		return fmt.Errorf("%s: no run driven; use a When ... step first", name)
 	}
 	if w.n > 1 {
 		return fmt.Errorf("single-run step in a @runs(%d) scenario evaluates only the first run; use \"the runs satisfy\" for assertions across all runs", w.n)
+	}
+	if needTrace {
+		if err := w.ensureTrace(); err != nil {
+			return err
+		}
 	}
 	v, err := w.eng.Compare(w.ctx, w.target, name, w.ev, exp, sensitive)
 	// Record any judge usage BEFORE the pass/fail branch: a failing semantic verdict
@@ -543,22 +620,22 @@ func (w *world) resultAttrDoc(attr, slot, selStr, verb string, doc *godog.DocStr
 }
 
 func (w *world) resultContains(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "contains", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "contains", Want: s})
 }
 
 func (w *world) resultEquals(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "exact", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "exact", Want: s})
 }
 
 func (w *world) resultMatchesRegex(re string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "regex", Want: re})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "regex", Want: re})
 }
 
 // resultMeans routes the inline `the result means "..."` step through the result
 // comparator's "semantic" matcher — identical path to contains/equals/regex. The
 // matcher's own empty-want guard surfaces a blank meaning as a hard error (FR-013).
 func (w *world) resultMeans(s string) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "semantic", Want: s})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "semantic", Want: s})
 }
 
 // resultMeansDoc routes the docstring `the result means:` step through the result
@@ -567,11 +644,11 @@ func (w *world) resultMeansDoc(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the result means: expected a docstring meaning, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "semantic", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "semantic", Want: doc.Content})
 }
 
 func (w *world) responseStatus(code int) error {
-	return w.check("result", comparator.ResultExpectation{Matcher: "status", Want: fmt.Sprintf("%d", code)})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "status", Want: fmt.Sprintf("%d", code)})
 }
 
 func (w *world) servicesInOrder(tbl *godog.Table) error {
@@ -608,25 +685,42 @@ func (w *world) responseBodyJSONContains(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the response body json-contains: expected a docstring JSON subset, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "json-subset", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "json-subset", Want: doc.Content})
 }
 
 func (w *world) responseBodyMatchesSchema(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the response body matches schema: expected a docstring schema, got none")
 	}
-	return w.check("result", comparator.ResultExpectation{Matcher: "schema", Want: doc.Content})
+	return w.checkOutput("result", comparator.ResultExpectation{Matcher: "schema", Want: doc.Content})
 }
 
 func (w *world) runSatisfies(expr string) error {
-	return w.check("cel", comparator.CELExpectation{Expr: expr})
+	return w.checkRunCEL(expr)
 }
 
 func (w *world) runSatisfiesDoc(doc *godog.DocString) error {
 	if doc == nil {
 		return fmt.Errorf("the run satisfies: expected a docstring expression, got none")
 	}
-	return w.check("cel", comparator.CELExpectation{Expr: doc.Content})
+	return w.checkRunCEL(doc.Content)
+}
+
+// checkRunCEL judges the run by expr, which itself decides whether the trace is needed.
+// Outside a chain the drive step already fetched it, so nothing is asked of expr and every
+// error is the one checkExp gives.
+func (w *world) checkRunCEL(expr string) error {
+	needTrace := false
+	if w.sess != nil {
+		cel, err := chainCEL(w.eng)
+		if err != nil {
+			return err
+		}
+		if needTrace, err = cel.NeedsTrace(expr); err != nil {
+			return fmt.Errorf("cel: %w", err) // as checkExp words it
+		}
+	}
+	return w.checkExp("cel", comparator.CELExpectation{Expr: expr}, false, needTrace)
 }
 
 func (w *world) runsSatisfies(expr string) error {
@@ -643,6 +737,9 @@ func (w *world) runsSatisfiesDoc(doc *godog.DocString) error {
 func (w *world) checkRuns(expr string) error {
 	if len(w.evs) == 0 {
 		return fmt.Errorf("the runs satisfy: no runs driven; use a When ... step first")
+	}
+	if err := w.ensureTrace(); err != nil {
+		return err
 	}
 	// The CEL-aggregate assertion is completeness-sensitive (it counts/rates across the
 	// forest), so the engine attaches the bounded-contract qualifier here too.
@@ -710,7 +807,7 @@ func (w *world) comparatorSatisfiedByDoc(name string, doc *godog.DocString) erro
 	if exp == nil {
 		return fmt.Errorf("comparator %q: ParseExpectation returned a nil expectation with no error", name)
 	}
-	return w.checkExp(name, exp, true)
+	return w.checkExp(name, exp, true, true)
 }
 
 // parseShapeSelector wraps ParseSelector failures with which selector failed

@@ -1274,3 +1274,48 @@ func TestFacadeEntryPointsEachConsultThePhraseSeamOncePerEngine(t *testing.T) {
 		}
 	})
 }
+
+// TestValidateChecksHTTPChains pins two things only this entry point has: the targets of the
+// config it was given, and a contributed phrase that ends a chain because it reads the trace.
+func TestValidateChecksHTTPChains(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "chains.feature")
+	if err := os.WriteFile(path, []byte(`Feature: chains
+  Scenario: a send after a phrase
+    Given the service target "api"
+    When I send GET "/a"
+    Then the revenue floor is 4 USD
+    When I send GET "/b"
+  Scenario: a target that takes no chains
+    Given the service target "web"
+    When I send GET "/a"
+`), 0o600); err != nil {
+		t.Fatalf("write feature: %v", err)
+	}
+	findings, err := mentat.Validate(context.Background(), mentat.Config{
+		Store: phraseRegistryName,
+		Targets: map[string]mentat.Target{
+			"api": {Adapter: "http", HTTP: mentat.HTTP{BaseURL: "http://127.0.0.1:1"}, MaxConcurrency: 1},
+			"web": {Adapter: "http", HTTP: mentat.HTTP{URL: "http://127.0.0.1:1", Method: "POST"}, MaxConcurrency: 1},
+		},
+		Poll: mentat.PollSpec{Interval: "1ms", StableFor: 1},
+	},
+		mentat.WithFeatures(path),
+		mentat.WithStore(phraseRegistryName, func(mentat.Config) (mentat.TraceStore, error) {
+			return busStore{bus: newBus()}, nil
+		}),
+		mentat.WithComparator("revenue-shape", func(mentat.Config) (mentat.Comparator, error) {
+			return &phraseRevenue{}, nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	want := []mentat.Finding{
+		{File: path, Line: 6, Class: "drive-after-trace", Message: `drive-after-trace: step "I send GET \"/b\"": sends a request after step "the revenue floor is 4 USD" read the trace`},
+		{File: path, Line: 8, Class: "chain-target", Message: `chain-target: step "the service target \"web\"": target "web" has no http.base_url`},
+	}
+	if !slices.Equal(findings, want) {
+		t.Errorf("findings = %+v, want %+v", findings, want)
+	}
+}

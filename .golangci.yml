@@ -252,9 +252,6 @@ linters:
       - path: '^internal/steps/disjoint\.go$'
         linters: [gocognit]
         text: 'of func `(patternOverlapFindingsWithBudget)` is high'
-      - path: '^internal/steps/steps\.go$'
-        linters: [gocognit]
-        text: 'of func `(InitializerWithBudget)` is high'
       - path: '^internal/steps/suite\.go$'
         linters: [gocognit]
         text: 'of func `(lineMap)` is high'

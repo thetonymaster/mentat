@@ -30,7 +30,7 @@ Defines the configuration model, decodes it from YAML, and applies defaults and 
 ## Invariants
 - **The engine accepts only a `Resolved`**, and only `Resolve` can make a usable one. The result of `Load` goes through `Resolve` again, which leaves it unchanged.
 - **A `Resolved` never changes.** It shares no map or slice with the argument of `Resolve` or with any `Config` read from it. `Clone` must copy every map and slice reachable from `Config`; `TestCloneSharesNothingMutable` fails when a new one is missed.
-- **`Resolve` is idempotent** and keeps non-zero values that were set explicitly. Two exceptions: a negative `poll.searchLimit` becomes 100, and `http.url` and `http.method` are trimmed.
+- **`Resolve` is idempotent** and keeps non-zero values that were set explicitly. Two exceptions: a negative `poll.searchLimit` becomes 100, and `http.url`, `http.method` and `http.base_url` are normalised: all are trimmed, and `base_url` loses its trailing `/`.
 - **Unknown YAML keys are errors** at every level of the first YAML document. Later documents in the same input are ignored. An empty document is valid and yields the defaults.
 - **Raw and resolved twins must agree.** The pairs are `RunTimeout` with `Budget`, `KillGrace` with `Budget.KillGrace`, and `SettleRaw` with `Settle`. Setting both to conflicting values is an error.
 - **Runs are bounded unless explicitly opted out**, with `run_timeout: unbounded` or `Budget.Unbounded` in code. A `run_timeout` or `kill_grace` string that is zero or negative is rejected. In code, a negative `Budget.Timeout`, `Budget.KillGrace` or `Settle` is rejected, and so is `Budget.Unbounded` together with a `Budget.Timeout`. A zero settle window is allowed, but in code it must be written as `SettleRaw: "0s"`, because a zero `Settle` takes the default.
@@ -42,7 +42,7 @@ Defines the configuration model, decodes it from YAML, and applies defaults and 
 - **Modes are closed sets.** `completeness.mode` is `settle`, `strict` or `ledger`; `extract.mode` is `whole`, `marker` or `pattern`. Any other non-empty value is an error.
 - **Ledger mode takes no settle window.** A `settle` value, or a non-zero `Settle` in code, alongside `mode: ledger` is an error, and no kind-default is applied.
 - **Adapter names are not validated here.** `engine.Build` checks them against the registered drivers.
-- `store: file` requires a non-blank `storePath`; the `http` adapter requires `http.url` and `http.method`.
+- `store: file` requires a non-blank `storePath`; the `http` adapter requires either `http.url` with `http.method`, or `http.base_url` alone. `base_url` must be an absolute `http` or `https` URL with no query or fragment, and is an error on any other adapter.
 
 ## Side Effects
 - None. `Resolve` does not write to its argument, and `Load` takes bytes; callers read the file.

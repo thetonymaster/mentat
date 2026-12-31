@@ -3,11 +3,14 @@ package steps
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,12 +50,12 @@ func noRunEngine(t *testing.T) *engine.Engine {
 
 // runOneScenario runs a single-scenario feature through the real initializer and
 // returns the ScenarioResult it collected. Strict matches mentat.Run.
-func runOneScenario(t *testing.T, eng *engine.Engine, feature string) result.ScenarioResult {
+func runOneScenario(t *testing.T, eng *engine.Engine, feature string, opts ...initOption) result.ScenarioResult {
 	t.Helper()
 	col := report.NewCollector()
 	var out bytes.Buffer
 	suite := godog.TestSuite{
-		ScenarioInitializer: mustInit(InitializerWithCollector(eng, col)),
+		ScenarioInitializer: mustInit(initializer(eng, col, nil, nil, opts...)),
 		Options: &godog.Options{
 			Format:          "pretty",
 			Output:          &out,
@@ -219,25 +222,68 @@ func probeHandler(t *testing.T, h any, file string) {
 	fn := reflect.ValueOf(h)
 	args := make([]reflect.Value, 0, fn.Type().NumIn())
 	for i := range fn.Type().NumIn() {
-		switch in := fn.Type().In(i); in {
-		case reflect.TypeFor[string]():
-			args = append(args, reflect.ValueOf(file))
-		case reflect.TypeFor[int]():
-			args = append(args, reflect.ValueOf(1))
-		case reflect.TypeFor[float64]():
-			args = append(args, reflect.ValueOf(1.0))
-		case reflect.TypeFor[*godog.DocString]():
-			args = append(args, reflect.ValueOf(&godog.DocString{Content: "{}"}))
-		case reflect.TypeFor[*godog.Table]():
-			args = append(args, reflect.ValueOf(&godog.Table{Rows: []*messages.PickleTableRow{
-				{Cells: []*messages.PickleTableCell{{Value: "x"}}},
-			}}))
-		default:
-			t.Fatalf("handler parameter %d has type %s, which this probe cannot supply; teach it so the row's effect stays checked", i, in)
+		text := "1"
+		if fn.Type().In(i).Kind() == reflect.String {
+			text = file
 		}
+		args = append(args, probeArg(t, fn.Type().In(i), text))
 	}
 	// The step's own error is irrelevant: assertions are expected to refuse here.
 	fn.Call(args)
+}
+
+// runExample calls a row's handler with the captures of the row's own example, and returns
+// the step's error. The keyword is dropped and only the first line is matched, as the
+// runner does.
+func runExample(t *testing.T, sd stepDef, w *world) error {
+	t.Helper()
+	line, _, _ := strings.Cut(sd.example, "\n")
+	_, text, _ := strings.Cut(line, " ")
+	caps := regexp.MustCompile(sd.pattern).FindStringSubmatch(text)
+	if caps == nil {
+		t.Fatalf("example %q does not match its own pattern %q", text, sd.pattern)
+	}
+	fn := reflect.ValueOf(sd.handler(w))
+	args := make([]reflect.Value, 0, fn.Type().NumIn())
+	for i := range fn.Type().NumIn() {
+		text := "" // a docstring or table has no capture
+		if i+1 < len(caps) {
+			text = caps[i+1]
+		}
+		args = append(args, probeArg(t, fn.Type().In(i), text))
+	}
+	err, _ := fn.Call(args)[0].Interface().(error)
+	return err
+}
+
+// probeArg converts text to a step handler's parameter type. A docstring or table gets a
+// fixed value.
+func probeArg(t *testing.T, in reflect.Type, text string) reflect.Value {
+	t.Helper()
+	switch in {
+	case reflect.TypeFor[string]():
+		return reflect.ValueOf(text)
+	case reflect.TypeFor[int]():
+		n, err := strconv.Atoi(text)
+		if err != nil {
+			t.Fatalf("int parameter: %v", err)
+		}
+		return reflect.ValueOf(n)
+	case reflect.TypeFor[float64]():
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			t.Fatalf("float64 parameter: %v", err)
+		}
+		return reflect.ValueOf(f)
+	case reflect.TypeFor[*godog.DocString]():
+		return reflect.ValueOf(&godog.DocString{Content: "{}"})
+	case reflect.TypeFor[*godog.Table]():
+		return reflect.ValueOf(&godog.Table{Rows: []*messages.PickleTableRow{
+			{Cells: []*messages.PickleTableCell{{Value: "x"}}},
+		}})
+	}
+	t.Fatalf("a handler parameter has type %s, which this probe cannot supply; teach it so the row's effect stays checked", in)
+	return reflect.Value{}
 }
 
 // TestStepEffectsMatchWhatHandlersDo executes every built-in handler against an undriven
@@ -247,7 +293,7 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"status":"shipped"}`)
 	}))
 	t.Cleanup(srv.Close)
 	ctrl := gomock.NewController(t)
@@ -256,9 +302,10 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 	cor.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).Return(happyTrace(), nil).AnyTimes()
 	eng, err := engine.Build(mustResolve(t, config.Config{
 		OTLPEndpoint: "x",
-		Targets: map[string]config.Target{"web": {
-			Adapter: "http", HTTP: config.HTTP{URL: srv.URL, Method: "POST"}, MaxConcurrency: 1,
-		}},
+		Targets: map[string]config.Target{
+			"web": {Adapter: "http", HTTP: config.HTTP{URL: srv.URL, Method: "POST"}, MaxConcurrency: 1},
+			"api": {Adapter: "http", HTTP: config.HTTP{BaseURL: srv.URL}, MaxConcurrency: 1},
+		},
 	}), mocks.NewMockTraceStore(ctrl), cor)
 	if err != nil {
 		t.Fatalf("engine.Build: %v", err)
@@ -270,14 +317,25 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 
 	for _, sd := range stepDefs {
 		t.Run(sd.pattern, func(t *testing.T) {
-			w := &world{eng: eng, ctx: context.Background(), target: "web"}
-			probeHandler(t, sd.handler(w), file)
+			target := "web"
+			if sd.group == "Chain" {
+				target = "api"
+			}
+			w := &world{eng: eng, ctx: context.Background(), target: target}
+			if sd.group == "Chain" {
+				// An assertion has nothing to judge here, so its example must fail.
+				if err := runExample(t, sd, w); (err != nil) != (sd.effect == effectAssert) {
+					t.Errorf("the row's example returned %v", err)
+				}
+			} else {
+				probeHandler(t, sd.handler(w), file)
+			}
 
 			observed := effectAssert
 			switch {
-			case len(w.evs) > 0:
+			case len(w.evs) > 0 || w.calls > 0:
 				observed = effectDrive
-			case w.target != "web":
+			case w.target != target || w.pendingHeaders != nil || w.pendingStatus != 0:
 				observed = effectSetup
 			}
 			if sd.effect != observed {
@@ -286,6 +344,10 @@ func TestStepEffectsMatchWhatHandlersDo(t *testing.T) {
 			// Catches a drive row this probe's arguments failed to drive.
 			if sd.group == "Drive" && sd.effect == effectAssert {
 				t.Errorf("a Drive row must be marked effectDrive or effectSetup")
+			}
+			// By pattern, not by group: the Chain group may hold assertions.
+			if (strings.HasPrefix(sd.pattern, "^I send ") || strings.HasPrefix(sd.pattern, "^I poll ")) && sd.effect == effectAssert {
+				t.Errorf("a step that sends a request must not be an assertion")
 			}
 		})
 	}

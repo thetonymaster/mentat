@@ -623,7 +623,7 @@ func TestConfigPathParity(t *testing.T) {
 				}}
 			},
 			wantErr:    true,
-			wantErrSub: []string{`"api"`, "http.url is required"},
+			wantErrSub: []string{`"api"`, "http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http"},
 		},
 		{
 			// inventory #7b — url/method are trimmed (normalize)

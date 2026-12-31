@@ -179,6 +179,26 @@ func TestHTTPDriverErrors(t *testing.T) {
 			spec:    core.RunSpec{Target: "checkout", RunID: "run-x", HTTP: core.HTTPSpec{URL: closedURL, Method: "POST"}},
 			wantSub: "run-x",
 		},
+		{
+			name:    "transport failure hides a password in the URL",
+			spec:    core.RunSpec{RunID: "run-x", HTTP: core.HTTPSpec{URL: strings.Replace(closedURL, "://", "://u:s3cret@", 1), Method: "POST"}},
+			wantSub: "http: POST http://u:xxxxx@",
+		},
+		{
+			name:    "bad method hides a password in the URL",
+			spec:    core.RunSpec{HTTP: core.HTTPSpec{URL: "http://u:s3cret@h", Method: "a b"}},
+			wantSub: "http: build request a b http://u:xxxxx@h: ",
+		},
+		{
+			name:    "unparsable URL hides a password",
+			spec:    core.RunSpec{HTTP: core.HTTPSpec{URL: "http://u:s3cret@h:port", Method: "GET"}},
+			wantSub: "http: build request GET <redacted URL>: the URL does not parse",
+		},
+		{
+			name:    "unparsable URL without a password says why",
+			spec:    core.RunSpec{HTTP: core.HTTPSpec{URL: "http://h:port", Method: "GET"}},
+			wantSub: "invalid port",
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -189,6 +209,9 @@ func TestHTTPDriverErrors(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.wantSub) {
 				t.Fatalf("error %q does not contain %q", err.Error(), tt.wantSub)
+			}
+			if strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("error %q contains the password", err)
 			}
 		})
 	}

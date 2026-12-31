@@ -1,8 +1,11 @@
 package config
 
 import (
+	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -938,7 +941,7 @@ targets:
       method: POST
 `,
 			wantErr:    true,
-			wantErrSub: `target "checkout": http.url is required`,
+			wantErrSub: `target "checkout": http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http`,
 		},
 		{
 			name: "http target missing method is a descriptive error",
@@ -963,7 +966,7 @@ targets:
       method: POST
 `,
 			wantErr:    true,
-			wantErrSub: `target "checkout": http.url is required`,
+			wantErrSub: `target "checkout": http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http`,
 		},
 		{
 			name: "http target whitespace-only method is a descriptive error",
@@ -1023,6 +1026,95 @@ targets:
 				if got.HTTP.Headers[k] != v {
 					t.Errorf("Headers[%q] = %q, want %q", k, got.HTTP.Headers[k], v)
 				}
+			}
+		})
+	}
+}
+
+// TestLoadHTTPBaseURL covers the load-time rules of http.base_url (feature 017), which
+// are checked in a fixed order: a target that breaks two rules reports the earlier one.
+func TestLoadHTTPBaseURL(t *testing.T) {
+	t.Parallel()
+	badURL := func(v string) string {
+		return fmt.Sprintf(`target "api": http.base_url %q: expected an absolute http(s) URL with no query or fragment`, v)
+	}
+	tests := []struct {
+		name    string
+		adapter string // empty means http
+		http    string
+		want    string
+		wantErr string
+	}{
+		{name: "base_url only", http: `base_url: "http://h:1/api/v2"`, want: "http://h:1/api/v2"},
+		{name: "https is accepted", http: `base_url: "https://h"`, want: "https://h"},
+		{name: "trailing slash is removed", http: `base_url: "http://h/"`, want: "http://h"},
+		{name: "surrounding whitespace is removed", http: `base_url: "  http://h/api/ "`, want: "http://h/api"},
+		{
+			name: "both keys", http: `url: "http://h/a", method: GET, base_url: "http://h"`,
+			wantErr: `target "api": http.url and http.base_url are mutually exclusive; set one`,
+		},
+		{
+			name: "neither key", http: `method: GET`,
+			wantErr: `target "api": http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http`,
+		},
+		{
+			name: "whitespace-only base_url counts as unset", http: `base_url: "  "`,
+			wantErr: `target "api": http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http`,
+		},
+		{
+			name: "base_url with method", http: `base_url: "http://h", method: GET`,
+			wantErr: `target "api": http.method "GET" is not used with http.base_url; each chain step names its method`,
+		},
+		{
+			name: "method is reported before a bad base_url", http: `base_url: "h:1", method: GET`,
+			wantErr: `target "api": http.method "GET" is not used with http.base_url; each chain step names its method`,
+		},
+		{name: "no scheme", http: `base_url: "localhost/api"`, wantErr: badURL("localhost/api")},
+		{name: "other scheme", http: `base_url: "ftp://h"`, wantErr: badURL("ftp://h")},
+		{name: "no host", http: `base_url: "http:///api"`, wantErr: badURL("http:///api")},
+		{name: "unparsable", http: `base_url: "http://h:port"`, wantErr: badURL("http://h:port")},
+		{name: "password", http: `base_url: "https://u:s3cret@h?x=1"`, wantErr: badURL("https://u:xxxxx@h?x=1")},
+		{name: "password, unparsable", http: `base_url: "https://u:s3cret@h:port"`, wantErr: badURL("<redacted URL>")},
+		{name: "password, no scheme", http: `base_url: "u:s3cret@h"`, wantErr: badURL("<redacted URL>")},
+		{name: "query string", http: `base_url: "http://h?q=1"`, wantErr: badURL("http://h?q=1")},
+		{name: "empty query string", http: `base_url: "http://h?"`, wantErr: badURL("http://h?")},
+		{name: "fragment", http: `base_url: "http://h#f"`, wantErr: badURL("http://h#f")},
+		// url.Parse drops an empty fragment, and the step path appended after "#" would
+		// then never reach the server.
+		{name: "empty fragment", http: `base_url: "http://h#"`, wantErr: badURL("http://h#")},
+		{
+			name: "adapter that is not http", adapter: "shell", http: `base_url: "http://h"`,
+			wantErr: `target "api": http.base_url is set but adapter is "shell"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			adapter := cmp.Or(tt.adapter, "http")
+			cfg, err := Load([]byte(fmt.Sprintf("targets:\n  api: { adapter: %s, http: { %s } }\n", adapter, tt.http)))
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("Load error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.Targets["api"].HTTP.BaseURL; got != tt.want {
+				t.Errorf("BaseURL = %q, want %q", got, tt.want)
+			}
+			// Load's result goes through Resolve again before it reaches the engine.
+			again, err := Resolve(cfg)
+			if err != nil {
+				t.Fatalf("Resolve of a loaded config: %v", err)
+			}
+			c, err := again.Config()
+			if err != nil {
+				t.Fatalf("Config: %v", err)
+			}
+			if !reflect.DeepEqual(c, cfg) {
+				t.Errorf("resolving twice changed the config:\n%+v\n%+v", cfg, c)
 			}
 		})
 	}

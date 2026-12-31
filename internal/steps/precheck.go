@@ -182,9 +182,9 @@ func StepBindingFindings(pats StepPatterns, steps []*messages.PickleStep, src So
 		matched := pats.matching(st.Text)
 		switch {
 		case len(matched) == 0:
-			out = append(out, stepFinding(src, st, "unbound-step", fmt.Sprintf("no step matches %q", st.Text)))
+			out = append(out, stepFinding(src, st, "unbound-step", fmt.Sprintf("no step matches %q", redactHeaderValue(st.Text))))
 		case len(matched) > 1:
-			out = append(out, stepFinding(src, st, "ambiguous-step", ambiguousStepMessage(st.Text, matched)))
+			out = append(out, stepFinding(src, st, "ambiguous-step", ambiguousStepMessage(redactHeaderValue(st.Text), matched)))
 		}
 	}
 	return out
@@ -339,8 +339,8 @@ func RunsTagFindings(tags []*messages.PickleTag, src Source) []Finding {
 }
 
 // parseRunsTagRaw is the shared @runs parser: it returns the resolved (n,parallel)
-// and, on a malformed tag, the offending tag plus a clean message (no
-// scenario-init prefix). parseRunsTag (steps.go) wraps this for the fail-fast
+// with the tag that set it, nil when there is none; on a malformed tag, the offending
+// tag plus a clean message (no scenario-init prefix). parseRunsTag (steps.go) wraps this for the fail-fast
 // Before hook; RunsTagFindings wraps it for collect-all validation.
 func parseRunsTagRaw(tags []*messages.PickleTag) (n int, parallel bool, tag *messages.PickleTag, msg string) {
 	// Scan ALL tags: a pickle inherits feature/rule/scenario-level tags, so more than
@@ -371,7 +371,7 @@ func parseRunsTagRaw(tags []*messages.PickleTag) (n int, parallel bool, tag *mes
 		firstTag, firstN, firstPar = t, nn, m[2] == "parallel"
 	}
 	if firstTag != nil {
-		return firstN, firstPar, nil, ""
+		return firstN, firstPar, firstTag, ""
 	}
 	return 1, false, nil, ""
 }

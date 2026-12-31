@@ -1,0 +1,22 @@
+ok    healthy app passes                 8/8 passed 
+ok    accept_invalid                     failed: @invalid
+        @invalid: result failed: result status: want 400, got 202
+ok    oversell                           failed: @out_of_stock
+        @out_of_stock: shape failed: expected exactly 1 spans matching {span.name=stock.reserve, stock.outcome=rejected}, found 0
+ok    no_compensation                    failed: @declined @dead_letter
+        @declined: shape failed: expected exactly 1 spans matching {span.name=stock.release}, found 0
+ok    no_dedupe                          failed: @redelivery
+        @redelivery: shape failed: expected exactly 1 spans matching {span.name=card.charge}, found 2
+ok    no_retry                           failed: @flaky_gateway @dead_letter
+        @flaky_gateway: shape failed: expected exactly 2 spans matching {span.name=card.charge, charge.outcome=timeout}, found 1
+ok    drop_poison                        failed: @dead_letter
+        @dead_letter: shape failed: expected exactly 1 spans matching {span.name=dead_letter inventory.reserved, service.name=payment}, found 0
+ok    ship_unpaid                        failed: @happy @dead_letter @declined @flaky_gateway
+        @declined: sequence failed: forbidden service "shipping" was called
+ok    ship_unpaid                        failed: @happy @flaky_gateway @declined @dead_letter
+        @happy: shape failed: no span matching {span.name=shipment.create} is a descendant of a span matching {span.name=publish payment.captured}
+ok    slow_notify                        failed: @happy
+        @happy: budgets failed: run latency 3.009647209s exceeds budget 2s
+ok    late_ship_unpaid, idle shipping    caught: sequence failed: forbidden service "shipping" was called
+ok    late_ship_unpaid, busy shipping    caught: sequence failed: forbidden service "shipping" was called
+exit 0

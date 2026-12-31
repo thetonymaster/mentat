@@ -30,6 +30,10 @@ type stepDef struct {
 	// effect says what executing the step does to the scenario. Its zero value is
 	// effectAssert, so only the few rows that do something else carry it.
 	effect stepEffect
+	// outputOnly marks an assertion that reads only the driver's output, so it does not make
+	// a chain fetch its trace. Its zero value, "reads the trace", is the safe one. The
+	// `the run satisfies` rows leave it false: each expression decides for itself.
+	outputOnly bool
 }
 
 // stepEffect classifies a built-in step for the `no-run` check, which needs to know
@@ -232,7 +236,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Budgets",
 		pattern: `^total latency is under (\d+) ms$`,
-		summary: "Asserts the run's wall-clock latency is below the given millisecond ceiling.",
+		summary: "Asserts the run's wall-clock latency is below the given millisecond ceiling. In a chain it runs from the first request to the last span of any work the chain caused.",
 		example: `Then total latency is under 2000 ms`,
 		handler: func(w *world) any { return w.latencyUnder },
 	},
@@ -246,60 +250,68 @@ var stepDefs = []stepDef{
 
 	// --- result ---
 	{
-		group:   "Result",
-		pattern: `^the result contains "([^"]*)"$`,
-		summary: "Asserts the driver output contains the given substring.",
-		example: `Then the result contains "revenue"`,
-		handler: func(w *world) any { return w.resultContains },
+		group:      "Result",
+		pattern:    `^the result contains "([^"]*)"$`,
+		summary:    "Asserts the driver output contains the given substring.",
+		example:    `Then the result contains "revenue"`,
+		handler:    func(w *world) any { return w.resultContains },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the result equals "([^"]*)"$`,
-		summary: "Asserts the driver output equals the given value exactly.",
-		example: `Then the result equals "42"`,
-		handler: func(w *world) any { return w.resultEquals },
+		group:      "Result",
+		pattern:    `^the result equals "([^"]*)"$`,
+		summary:    "Asserts the driver output equals the given value exactly.",
+		example:    `Then the result equals "42"`,
+		handler:    func(w *world) any { return w.resultEquals },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the response status is (\d+)$`,
-		summary: "Asserts the response status code equals the given value.",
-		example: `Then the response status is 200`,
-		handler: func(w *world) any { return w.responseStatus },
+		group:      "Result",
+		pattern:    `^the response status is (\d+)$`,
+		summary:    "Asserts the response status code equals the given value.",
+		example:    `Then the response status is 200`,
+		handler:    func(w *world) any { return w.responseStatus },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the result matches regex "([^"]*)"$`,
-		summary: "Asserts the driver output matches the given regular expression.",
-		example: `Then the result matches regex "^\d+ items$"`,
-		handler: func(w *world) any { return w.resultMatchesRegex },
+		group:      "Result",
+		pattern:    `^the result matches regex "([^"]*)"$`,
+		summary:    "Asserts the driver output matches the given regular expression.",
+		example:    `Then the result matches regex "^\d+ items$"`,
+		handler:    func(w *world) any { return w.resultMatchesRegex },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the result means "([^"]*)"$`,
-		summary: "Semantic (judge) assertion that the driver output means the given claim.",
-		example: `Then the result means "the request was approved"`,
-		handler: func(w *world) any { return w.resultMeans },
+		group:      "Result",
+		pattern:    `^the result means "([^"]*)"$`,
+		summary:    "Semantic (judge) assertion that the driver output means the given claim.",
+		example:    `Then the result means "the request was approved"`,
+		handler:    func(w *world) any { return w.resultMeans },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the result means:$`,
-		summary: "Semantic (judge) assertion using a docstring meaning.",
-		example: "Then the result means:\n  \"\"\"\n  the request was approved\n  \"\"\"",
-		handler: func(w *world) any { return w.resultMeansDoc },
+		group:      "Result",
+		pattern:    `^the result means:$`,
+		summary:    "Semantic (judge) assertion using a docstring meaning.",
+		example:    "Then the result means:\n  \"\"\"\n  the request was approved\n  \"\"\"",
+		handler:    func(w *world) any { return w.resultMeansDoc },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the response body json-contains:$`,
-		summary: "Asserts the response body JSON contains the given subset.",
-		example: "Then the response body json-contains:\n  \"\"\"\n  {\"status\": \"ok\"}\n  \"\"\"",
-		handler: func(w *world) any { return w.responseBodyJSONContains },
+		group:      "Result",
+		pattern:    `^the response body json-contains:$`,
+		summary:    "Asserts the response body JSON contains the given subset.",
+		example:    "Then the response body json-contains:\n  \"\"\"\n  {\"status\": \"ok\"}\n  \"\"\"",
+		handler:    func(w *world) any { return w.responseBodyJSONContains },
+		outputOnly: true,
 	},
 	{
-		group:   "Result",
-		pattern: `^the response body matches schema:$`,
-		summary: "Asserts the response body validates against the given JSON schema.",
-		example: "Then the response body matches schema:\n  \"\"\"\n  {\"type\": \"object\", \"required\": [\"id\"]}\n  \"\"\"",
-		handler: func(w *world) any { return w.responseBodyMatchesSchema },
+		group:      "Result",
+		pattern:    `^the response body matches schema:$`,
+		summary:    "Asserts the response body validates against the given JSON schema.",
+		example:    "Then the response body matches schema:\n  \"\"\"\n  {\"type\": \"object\", \"required\": [\"id\"]}\n  \"\"\"",
+		handler:    func(w *world) any { return w.responseBodyMatchesSchema },
+		outputOnly: true,
 	},
 	{
 		group:   "Result",
@@ -424,6 +436,58 @@ var stepDefs = []stepDef{
 		example: `Then the run matches shape "research-flow"`,
 		handler: func(w *world) any { return w.matchesShape },
 	},
+
+	// --- chain ---
+	{
+		group:   "Chain",
+		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`,
+		summary: "Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status unless declared. All sends of a scenario are one run with one trace, and response checks judge the latest response.",
+		example: `When I send GET "/things/7"`,
+		handler: func(w *world) any { return w.sendRequest },
+		effect:  effectDrive,
+	},
+	{
+		group:   "Chain",
+		pattern: `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`,
+		summary: "Sends one request with the docstring as its body, and fails on a non-2xx status unless declared. It joins the same run as the scenario's other sends.",
+		example: "When I send POST \"/things\" with body:\n  \"\"\"\n  {\"name\": \"a\"}\n  \"\"\"",
+		handler: func(w *world) any { return w.sendRequestDoc },
+		effect:  effectDrive,
+	},
+	{
+		group:   "Chain",
+		pattern: `^the next request has header "([^"]+)" set to "([^"]*)"$`,
+		summary: "Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value, but the console output prints each step as written: put a real token in the target's headers in mentat.yaml, not in a feature file.",
+		example: `And the next request has header "Idempotency-Key" set to "k-1"`,
+		handler: func(w *world) any { return w.queueHeader },
+		effect:  effectSetup,
+	},
+	{
+		group:   "Chain",
+		pattern: `^the next response has status (\d{3})$`,
+		summary: "Declares the exact status the next response must have, in place of the 2xx rule. It covers one request, and a poll does not take it: put the status in the poll's condition.",
+		example: `And the next response has status 201`,
+		handler: func(w *world) any { return w.queueStatus },
+		effect:  effectSetup,
+	},
+	{
+		group:      "Chain",
+		pattern:    `^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`,
+		summary:    "Saves a string, an integer or a boolean from the latest response, for later requests of the scenario to use as {{name}} in a path, query, header value or JSON body. The CEL expression selects from status, exitCode, body, bodyText or answer, as in body.items[0].id. Saving a name again replaces its value. Errors and logs show saved values unmasked, except in headers.",
+		example:    `And I save "id" from body.id`,
+		handler:    func(w *world) any { return w.capture },
+		outputOnly: true,
+	},
+	{
+		group:   "Chain",
+		pattern: `^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$`,
+		summary: "Repeats a request until its response meets a CEL condition over status, body, bodyText or answer, and fails when the time runs out. The interval is at least 100ms and shorter than the time limit. Any status is accepted: a non-2xx response that the condition cannot read is tried again, while such a 2xx response, or a request that gets no response, fails at once. The attempts carry no run id, so they are not in the trace. Response checks and saves use the last response.",
+		example: `When I poll GET "/things/7" every 100ms within 1s until body.status == "shipped"`,
+		handler: func(w *world) any { return w.poll },
+		effect:  effectDrive,
+	},
+
+	// --- extend ---
 	{
 		group:   "Extend",
 		pattern: `^the "([^"]+)" comparator is satisfied by:$`,

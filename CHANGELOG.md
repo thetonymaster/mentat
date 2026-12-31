@@ -8,6 +8,59 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Added
 
+- **HTTP chains (017): `http.base_url` and chain steps.** An HTTP target can set
+  `http.base_url` instead of `http.url` and `http.method`; each chain step then names its
+  own method and path. The two forms are mutually exclusive. In code the new field is
+  `HTTP.BaseURL`.
+  - `I send GET "/things/7"` and `I send POST "/things" with body:` send one request each
+    (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`). All sends of a scenario share one run id
+    and one trace. A non-2xx response fails the step unless the scenario declared it.
+  - Checks that read only the response (status, body, result) judge the latest response
+    and do not wait for the trace, so a scenario can check a response and then send again.
+    The first check that needs the trace fetches it, once; a send after that is an error.
+    `the run satisfies` decides from its expression: `status == 200` needs no trace,
+    `tokens < 10` does.
+  - `the next request has header "X" set to "v"` and `the next response has status 404`
+    shape the next request only. The header replaces the target's header of the same name;
+    the status must match exactly. Correlation headers, and headers the HTTP client manages
+    (such as `Host`), cannot be set. Errors and reports do not show header values, a mistyped header step's included, but the
+    console output prints each step as written, so a real token belongs in the target's
+    `headers` in `mentat.yaml`.
+  - `I save "id" from body.id` keeps a value of the latest response, and `{{id}}` puts it
+    into the path, query, header values or JSON body of a later request of the same
+    scenario, escaped for that place. The expression is CEL and may only select, as in
+    `body.items[0].id`. Integers keep every digit; a missing key, null, a list, a map or a
+    number that is not an exact 64-bit integer is an error.
+  - `I poll GET "/things/{{id}}" every 200ms within 20s until body.status == "shipped"`
+    repeats a request until its response meets a CEL condition, and later checks judge that
+    response. The interval is at least 100ms and shorter than the time limit. A non-2xx
+    response that the condition cannot read is tried again; such a 2xx response, or a request
+    that gets no response, fails at once. Running out of time fails the scenario with the
+    number of attempts, the statuses seen and the last response. The attempts carry no run
+    id, so they are never part of the trace.
+  - A chain is refused on a target that is not HTTP, has no `base_url`, or is in `strict`
+    completeness mode; under `@runs(N>1)`; when replaying a saved run; and in a scenario
+    that also uses an existing drive step. An existing drive step on a `base_url` target
+    is an error.
+  - A password in a target's URL is hidden in errors and in the log.
+  - `mentat validate` and `mentat.Validate` check chains, and a run fails a scenario with
+    the same message before it sends anything. The finding classes are `chain-target`,
+    `chain-mixed-steps`, `chain-runs`, `drive-after-trace` (a send or a poll after an
+    assertion that reads the trace), `trace-without-traced-call`, `unused-request-setup` (a header or
+    status step that no send or poll follows), `status-on-poll` (a declared status before a
+    poll), `legacy-step-on-base-url`, `undefined-var` (a
+    `{{name}}` that no earlier step saved), `bad-placeholder` and, for the expression of a
+    save or a poll, `bad-cel`.
+  - `tracelab/eventflow` has four chain scenarios (`features/chain.feature`), and its
+    `verify.sh` shows that three injected defects fail them for the right reason.
+  - An older Mentat binary rejects a config that uses `base_url`, with an unknown-field
+    error at load.
+  - An HTTP target with neither key now fails with `http.url (one endpoint) or
+    http.base_url (chain steps) is required when adapter is http`, replacing `http.url is
+    required when adapter is http`.
+  - Migration: an *unkeyed* `mentat.HTTP` literal no longer compiles, because the struct
+    has a fourth field. Convert it to keyed fields. Keyed literals are unaffected.
+
 - **Completeness mode `ledger` for event-driven systems (016).** A request-scoped
   target that hands work to a broker answers before the work happens, so a settle
   window can close before a consumer acts and an absence assertion passes over a

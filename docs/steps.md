@@ -134,7 +134,7 @@ Then total cost is under 0.05 USD
 
 #### `^total latency is under (\d+) ms$`
 
-Asserts the run's wall-clock latency is below the given millisecond ceiling.
+Asserts the run's wall-clock latency is below the given millisecond ceiling. In a chain it runs from the first request to the last span of any work the chain caused.
 
 ```gherkin
 Then total latency is under 2000 ms
@@ -373,6 +373,59 @@ Asserts the run matches a named shape pattern loaded from the expectations dir.
 
 ```gherkin
 Then the run matches shape "research-flow"
+```
+
+### Chain
+
+#### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)"$`
+
+Sends one request to a path under an HTTP target's base_url, and fails on a non-2xx status unless declared. All sends of a scenario are one run with one trace, and response checks judge the latest response.
+
+```gherkin
+When I send GET "/things/7"
+```
+
+#### `^I send (GET|POST|PUT|PATCH|DELETE) "([^"]+)" with body:$`
+
+Sends one request with the docstring as its body, and fails on a non-2xx status unless declared. It joins the same run as the scenario's other sends.
+
+```gherkin
+When I send POST "/things" with body:
+  """
+  {"name": "a"}
+  """
+```
+
+#### `^the next request has header "([^"]+)" set to "([^"]*)"$`
+
+Sets a header of the next request only, or of every attempt of the next poll, replacing the target's header of the same name. Mentat's correlation headers and those the HTTP client manages, such as Host, cannot be set. Errors never show the value, but the console output prints each step as written: put a real token in the target's headers in mentat.yaml, not in a feature file.
+
+```gherkin
+And the next request has header "Idempotency-Key" set to "k-1"
+```
+
+#### `^the next response has status (\d{3})$`
+
+Declares the exact status the next response must have, in place of the 2xx rule. It covers one request, and a poll does not take it: put the status in the poll's condition.
+
+```gherkin
+And the next response has status 201
+```
+
+#### `^I save "([A-Za-z_][A-Za-z0-9_]*)" from (.+)$`
+
+Saves a string, an integer or a boolean from the latest response, for later requests of the scenario to use as {{name}} in a path, query, header value or JSON body. The CEL expression selects from status, exitCode, body, bodyText or answer, as in body.items[0].id. Saving a name again replaces its value. Errors and logs show saved values unmasked, except in headers.
+
+```gherkin
+And I save "id" from body.id
+```
+
+#### `^I poll (GET|POST|PUT|PATCH|DELETE) "([^"]+)" every (\S+) within (\S+) until (.+)$`
+
+Repeats a request until its response meets a CEL condition over status, body, bodyText or answer, and fails when the time runs out. The interval is at least 100ms and shorter than the time limit. Any status is accepted: a non-2xx response that the condition cannot read is tried again, while such a 2xx response, or a request that gets no response, fails at once. The attempts carry no run id, so they are not in the trace. Response checks and saves use the last response.
+
+```gherkin
+When I poll GET "/things/7" every 100ms within 1s until body.status == "shipped"
 ```
 
 ### Extend

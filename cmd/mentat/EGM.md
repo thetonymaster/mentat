@@ -57,7 +57,10 @@ Defaults: `features`, `mentat.yaml`,
 Text findings are `file:line: [class] message`; JSON is `{"findings": [...]}`.
 Classes: `config`, `expectations`, `path`, `no-features`, `read`, `parse`,
 `bad-runs-tag`, `unbound-step`, `ambiguous-step`, `no-run`, `step-argument`,
-`unknown-target`, `unknown-shape`, `bad-cel`.
+`unknown-target`, `unknown-shape`, `bad-cel`; for HTTP chains `chain-target`,
+`legacy-step-on-base-url`, `chain-mixed-steps`, `chain-runs`, `drive-after-trace`,
+`trace-without-traced-call`, `undefined-var`, `bad-placeholder`,
+`unused-request-setup`, `status-on-poll`, `chain-precheck`.
 
 ## Invariants
 
@@ -70,7 +73,8 @@ Classes: `config`, `expectations`, `path`, `no-features`, `read`, `parse`,
   engine: an unregistered adapter, store or judge backend, and malformed poll durations.
   It does not read the directory of a `file` store, so `run` can still refuse that.
 - `validate` reports all findings. A config or expectations load failure is one
-  finding. If the config fails to load, the target and shape checks are skipped. If
+  finding. If the config fails to load, the target and shape checks are skipped, and so
+  are the chain rules that need the targets. If
   only the expectations fail to load, the shape check is skipped. A missing
   expectations directory is not a load failure: every shape reference is then
   reported as `unknown-shape`.

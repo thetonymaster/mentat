@@ -362,37 +362,23 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 	if !ok {
 		return core.Evidence{}, fmt.Errorf("engine: no driver for adapter %q", t.Adapter)
 	}
-	// The target's resolved run budget bounds this run (feature 003). KillGrace rides
-	// the spec so the driver reaps the process tree without importing config. The run
-	// context derives its deadline from the scenario context and the budget timeout,
-	// so cancellation composes: whichever bound (scenario, budget, poll) fires first
-	// wins. Unbounded is the only way to run without a bound: config.Resolve gives every
-	// other budget a positive Timeout.
-	budget := t.Budget
-	// Only inject OTEL_EXPORTER_OTLP_ENDPOINT when one is configured (FR-006/SC-004).
-	// The shell driver appends spec.Env AFTER os.Environ(), so injecting an empty
-	// value would override the SUT's working ambient endpoint and export nowhere
-	// (audit D4). Absent key ⇒ ambient survives; configured value ⇒ config wins.
-	env := map[string]string{}
-	if e.cfg.OTLPEndpoint != "" {
-		env["OTEL_EXPORTER_OTLP_ENDPOINT"] = e.cfg.OTLPEndpoint
+	// Such a target names no single request to send; only a Session can drive it.
+	if t.HTTP.BaseURL != "" {
+		return core.Evidence{}, fmt.Errorf(`engine: target %q uses http.base_url; use "I send METHOD \"/path\"" instead`, target)
 	}
-	spec := core.RunSpec{
-		Target:  target,
-		Adapter: t.Adapter,
-		Command: append(append([]string{}, t.Command...), args...),
-		Input:   input,
-		HTTP: core.HTTPSpec{
-			URL:     t.HTTP.URL,
-			Method:  t.HTTP.Method,
-			Headers: maps.Clone(t.HTTP.Headers), // a driver may write to its spec; later runs must not see it
-		},
-		Env:       env,
-		KillGrace: budget.KillGrace,
-		// The target's answer-extraction policy (US8), converted from validated
-		// config (pattern precompiled once at load). The shell driver applies it to
-		// stdout; the zero value is whole, so targets without `extract` are unchanged.
-		Extract: t.Extract.Policy(),
+	// The target's resolved run budget bounds this run (feature 003). The run context
+	// derives its deadline from the scenario context and the budget timeout, so
+	// cancellation composes: whichever bound (scenario, budget, poll) fires first wins.
+	// Unbounded is the only way to run without a bound: config.Resolve gives every other
+	// budget a positive Timeout.
+	budget := t.Budget
+	spec := e.runSpec(target, t)
+	spec.Command = append(append([]string{}, t.Command...), args...)
+	spec.Input = input
+	spec.HTTP = core.HTTPSpec{
+		URL:     t.HTTP.URL,
+		Method:  t.HTTP.Method,
+		Headers: maps.Clone(t.HTTP.Headers), // a driver may write to its spec; later runs must not see it
 	}
 	runID := e.cor.Inject(ctx, &spec)
 	e.logger.InfoContext(ctx, "drive.start", "target", target, "adapter", t.Adapter, "command", spec.Command, "run_id", runID)
@@ -404,34 +390,16 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		defer cancel()
 	}
 
-	sem := e.sems[target]
-	select {
-	case sem <- struct{}{}:
-	case <-runCtx.Done():
-		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
-		if werr == nil {
-			werr = fmt.Errorf("engine: drive %q: %w", target, runCtx.Err())
-		}
-		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: werr.Error()}, werr
+	release, err := e.acquireSlot(ctx, runCtx, target, "drive", budget)
+	if err != nil {
+		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: err.Error()}, err
 	}
 	// The slot bounds SUT execution only (FR-001): it is released explicitly the
 	// moment drv.Run returns — never held through trace resolution — so parallel
-	// runs overlap their ingestion waits instead of summing them. Explicit release
-	// on every path below, not defer-to-end-of-run (feature 004, research R2).
-
-	// If the batch/scenario was cancelled while we waited for the slot, do not start
-	// the SUT — its result would be discarded (FR-008). Abort before driving.
-	if runCtx.Err() != nil {
-		<-sem
-		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
-		if werr == nil {
-			werr = fmt.Errorf("engine: drive %q: %w", target, runCtx.Err())
-		}
-		return core.Evidence{RunID: runID, Failed: true, FailureKind: core.FailureKindDriver, FailureMsg: werr.Error()}, werr
-	}
-
+	// runs overlap their ingestion waits instead of summing them. Explicit release,
+	// not defer-to-end-of-run (feature 004, research R2).
 	res, err := drv.Run(runCtx, spec)
-	<-sem // SUT finished (or failed): free the slot before any resolution work
+	release() // SUT finished (or failed): free the slot before any resolution work
 	if err != nil {
 		werr := budgetTimeout(ctx, runCtx, target, "drive", budget)
 		if werr == nil {
@@ -449,6 +417,59 @@ func (e *Engine) driveOnce(ctx context.Context, target string, args []string, in
 		return core.Evidence{RunID: runID, Output: res.Output, Failed: true, FailureKind: core.FailureKindResolve, FailureMsg: werr.Error()}, werr
 	}
 	return core.Evidence{RunID: runID, Trace: tr, Output: res.Output}, nil
+}
+
+// runSpec returns the parts of a RunSpec that depend only on the target, shared by single
+// drives and by the calls of a Session.
+func (e *Engine) runSpec(target string, t config.Target) core.RunSpec {
+	// Only inject OTEL_EXPORTER_OTLP_ENDPOINT when one is configured (FR-006/SC-004).
+	// The shell driver appends spec.Env AFTER os.Environ(), so injecting an empty
+	// value would override the SUT's working ambient endpoint and export nowhere
+	// (audit D4). Absent key ⇒ ambient survives; configured value ⇒ config wins.
+	env := map[string]string{}
+	if e.cfg.OTLPEndpoint != "" {
+		env["OTEL_EXPORTER_OTLP_ENDPOINT"] = e.cfg.OTLPEndpoint
+	}
+	return core.RunSpec{
+		Target:  target,
+		Adapter: t.Adapter,
+		Env:     env,
+		// KillGrace rides the spec so the driver reaps the process tree without importing
+		// config.
+		KillGrace: t.Budget.KillGrace,
+		// The target's answer-extraction policy (US8), converted from validated
+		// config (pattern precompiled once at load). The shell driver applies it to
+		// stdout; the zero value is whole, so targets without `extract` are unchanged.
+		Extract: t.Extract.Policy(),
+	}
+}
+
+// acquireSlot waits for one of the target's concurrency slots until run is done.
+// On success the caller must call release exactly once, as soon as the SUT work
+// returns. On error no slot is held and release is nil. parent is the context run
+// derives from; it tells a run-budget timeout from a scenario/suite cancellation
+// (see budgetTimeout). phase names the caller's step in the error.
+func (e *Engine) acquireSlot(parent, run context.Context, target, phase string, budget config.RunBudget) (release func(), err error) {
+	waitErr := func() error {
+		if werr := budgetTimeout(parent, run, target, phase, budget); werr != nil {
+			return werr
+		}
+		return fmt.Errorf("engine: %s %q: %w", phase, target, run.Err())
+	}
+
+	sem := e.sems[target]
+	select {
+	case sem <- struct{}{}:
+	case <-run.Done():
+		return nil, waitErr()
+	}
+	// If the batch/scenario was cancelled while we waited for the slot, do not start
+	// the SUT — its result would be discarded (FR-008). Abort before driving.
+	if run.Err() != nil {
+		<-sem
+		return nil, waitErr()
+	}
+	return func() { <-sem }, nil
 }
 
 // budgetTimeout returns the FR-007 per-run-budget-timeout error for a phase

@@ -5,12 +5,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	gherkin "github.com/cucumber/gherkin/go/v26"
 	messages "github.com/cucumber/messages/go/v21"
+
+	"github.com/thetonymaster/mentat/internal/engine"
 )
 
 // SuiteCheck runs every authoring precheck over a corpus of .feature files.
@@ -39,6 +42,9 @@ type SuiteCheck struct {
 	// reference as unknown, which is a lie about the feature file.
 	Targets      map[string]bool
 	CheckTargets bool
+	// TargetModes says which of the targets take HTTP chains. Like Targets, it is read only
+	// when CheckTargets is set; without it the chain rules that need the config are skipped.
+	TargetModes map[string]engine.TargetMode
 	// CheckShapes is likewise false when the expectations dir could not be read, so
 	// an unavailable source is never mistaken for "every reference is unknown".
 	CheckShapes bool
@@ -123,6 +129,15 @@ func (s SuiteCheck) Feature(path string) []Finding {
 	src := Source{File: path, Line: func(id string) int { return lm[id] }}
 
 	var out []Finding
+	cel, celErr := chainCEL(s.Engine)
+	if celErr != nil {
+		// No file and no line: it is about the engine, and Paths reports it once.
+		out = append(out, Finding{Class: "chain-precheck", Message: celErr.Error()})
+	}
+	var modes map[string]engine.TargetMode
+	if s.CheckTargets {
+		modes = s.TargetModes
+	}
 	for _, pk := range gherkin.Pickles(*doc, path, gen) {
 		out = append(out, RunsTagFindings(pk.Tags, src)...)
 		out = append(out, StepBindingFindings(s.Patterns, pk.Steps, src)...)
@@ -134,6 +149,37 @@ func (s SuiteCheck) Feature(path string) []Finding {
 		out = append(out, CELFindings(s.Engine, pk.Steps, src)...)
 		if s.CheckShapes {
 			out = append(out, ShapePatternFindings(s.Engine, pk.Steps, src)...)
+		}
+		if celErr == nil {
+			out = append(out, ChainFindings(s.Patterns, pk.Tags, pk.Steps, src, modes, cel)...)
+		}
+	}
+	return dropCoveredByChain(out)
+}
+
+// dropCoveredByChain removes the findings of one file that a chain finding on the same line
+// already explains: the chain rules cannot rely on the general checks, because a run applies
+// the chain rules alone. It takes the whole file, since a Background line can belong to a
+// chain scenario and to another one.
+func dropCoveredByChain(fs []Finding) []Finding {
+	covered := func(f Finding) bool {
+		return slices.ContainsFunc(fs, func(c Finding) bool {
+			if c.Line != f.Line {
+				return false
+			}
+			switch f.Class {
+			case "no-run":
+				return c.Class == "trace-without-traced-call"
+			case "unknown-target":
+				return c.Class == "chain-target" && strings.HasSuffix(c.Message, reasonNotConfigured)
+			}
+			return false
+		})
+	}
+	out := make([]Finding, 0, len(fs))
+	for _, f := range fs {
+		if !covered(f) {
+			out = append(out, f)
 		}
 	}
 	return out

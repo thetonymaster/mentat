@@ -60,6 +60,7 @@ field (Finding)[03] Message string
 field (HTTP)[00] URL string
 field (HTTP)[01] Method string
 field (HTTP)[02] Headers map[string]string
+field (HTTP)[03] BaseURL string
 field (HTTPSpec)[00] URL string
 field (HTTPSpec)[01] Method string
 field (HTTPSpec)[02] Headers map[string]string

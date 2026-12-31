@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -157,11 +158,16 @@ func (e ExtractConfig) Policy() core.ExtractPolicy {
 	return core.ExtractPolicy{Mode: e.Mode, Marker: e.Marker, Pattern: e.compiled}
 }
 
-// HTTP is the per-target request config used when adapter is "http".
+// HTTP is the per-target request config used when adapter is "http". A target sets
+// either URL with Method, one fixed endpoint, or BaseURL, which chain steps extend with
+// their own method and path (feature 017).
 type HTTP struct {
 	URL     string            `yaml:"url"`
 	Method  string            `yaml:"method"`
 	Headers map[string]string `yaml:"headers"`
+	// BaseURL is last so that the positions of the fields above, which the public
+	// surface record freezes, do not move.
+	BaseURL string `yaml:"base_url"`
 }
 
 // ModelRate is the YAML form of a per-model price (USD per million tokens). The
@@ -308,18 +314,11 @@ func resolve(c *Config) error {
 		if t.MaxConcurrency == 0 {
 			t.MaxConcurrency = def
 		}
-		if t.Adapter == "http" {
-			url := strings.TrimSpace(t.HTTP.URL)
-			method := strings.TrimSpace(t.HTTP.Method)
-			if url == "" {
-				return fmt.Errorf("target %q: http.url is required when adapter is http", name)
-			}
-			if method == "" {
-				return fmt.Errorf("target %q: http.method is required when adapter is http", name)
-			}
-			t.HTTP.URL = url
-			t.HTTP.Method = method
+		h, herr := resolveHTTP(name, t.Adapter, t.HTTP)
+		if herr != nil {
+			return herr
 		}
+		t.HTTP = h
 		key := fmt.Sprintf("target %q run_timeout", name)
 		tt, tu, terr := resolveTimeout(key, t.RunTimeout, suiteTimeout, suiteUnbounded)
 		if terr != nil {
@@ -538,6 +537,49 @@ func validateRate(model, field string, v float64) error {
 		return fmt.Errorf("pricing %q: %s must be finite and >= 0, got %v", model, field, v)
 	}
 	return nil
+}
+
+// resolveHTTP validates a target's http block and normalises its strings. An http target
+// sets exactly one of url (with method) and base_url (without it). The rules run in a
+// fixed order, so a block that breaks two of them always reports the same one.
+func resolveHTTP(target, adapter string, h HTTP) (HTTP, error) {
+	h.BaseURL = strings.TrimSpace(h.BaseURL)
+	if adapter != "http" {
+		if h.BaseURL != "" {
+			return HTTP{}, fmt.Errorf("target %q: http.base_url is set but adapter is %q", target, adapter)
+		}
+		return h, nil
+	}
+	h.URL = strings.TrimSpace(h.URL)
+	h.Method = strings.TrimSpace(h.Method)
+	switch {
+	case h.URL != "" && h.BaseURL != "":
+		return HTTP{}, fmt.Errorf("target %q: http.url and http.base_url are mutually exclusive; set one", target)
+	case h.URL == "" && h.BaseURL == "":
+		return HTTP{}, fmt.Errorf("target %q: http.url (one endpoint) or http.base_url (chain steps) is required when adapter is http", target)
+	case h.BaseURL == "" && h.Method == "":
+		return HTTP{}, fmt.Errorf("target %q: http.method is required when adapter is http", target)
+	case h.BaseURL == "":
+		return h, nil
+	case h.Method != "":
+		return HTTP{}, fmt.Errorf("target %q: http.method %q is not used with http.base_url; each chain step names its method", target, h.Method)
+	case !validBaseURL(h.BaseURL):
+		return HTTP{}, fmt.Errorf("target %q: http.base_url %q: expected an absolute http(s) URL with no query or fragment", target, core.RedactURL(h.BaseURL))
+	}
+	h.BaseURL = strings.TrimRight(h.BaseURL, "/")
+	return h, nil
+}
+
+// validBaseURL reports whether a step path can be appended to raw. "#" is looked for in
+// the text because url.Parse drops an empty fragment without a trace, and everything
+// appended after it would never reach the server.
+func validBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.RawQuery == "" && !u.ForceQuery && !strings.Contains(raw, "#")
 }
 
 // resolveTimeout parses a run_timeout raw value into (timeout, unbounded). An empty

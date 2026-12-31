@@ -9,7 +9,8 @@ Compiles and evaluates Mentat's CEL expressions. There are two environments: a s
 Single run:
 
 - `NewEngine() (*Engine, error)`, `(*Engine).Compile(expr) (*Program, error)`
-- `(*Program).References() []string` returns the schema variables the expression uses, sorted (a copy).
+- `(*Engine).CompileValue(expr) (*ValueProgram, error)`: the result may have any type. `IsSelection` reports whether the expression only picks a value out of one variable; `Eval` returns nil for null.
+- `(*Program).References() []string` returns the schema variables the expression uses, sorted (a copy). A macro variable of the same name, as in `body.xs.exists(cost, cost > 1.0)`, does not count.
 - `(*Program).Eval(vars map[string]any) (bool, error)`
 - `VarStatus`, `VarExitCode`, `VarBody`, `VarBodyText`, `VarAnswer`, `VarTokens`, `VarCost`, `VarLatencyMs`, `VarErrors`, `VarTools`, `VarServices`: variable names shared with the comparator.
 
@@ -26,7 +27,7 @@ Cross-run:
 
 ## Invariants
 
-- An expression whose result type is not exactly `bool` fails at `Compile`. In the aggregate environment `runs` elements are dynamic, so field names and types inside a record are not checked until evaluation.
+- An expression whose result type is not exactly `bool` fails at `Compile`, but not at `CompileValue`. In the aggregate environment `runs` elements are dynamic, so field names and types inside a record are not checked until evaluation.
 - `schema` is the only list of single-run variables. The CEL declarations and the set behind `References` both derive from it; add a variable there, then bind it in the comparator.
 - `sum`, `mean`, `min`, `max`, `stddev` and the percentiles return an error over an empty sample, not zero. `count` over an empty sample is 0. `rate` is NaN: an ordering comparison such as `>=` is an error, and `==` is false.
 - Percentiles are nearest-rank with no interpolation. `stddev` is the population standard deviation.

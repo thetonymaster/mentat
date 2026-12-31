@@ -2338,3 +2338,75 @@ func assertValueOnly(t *testing.T, path string, typ reflect.Type) {
 		assertValueOnly(t, path+"[i]", typ.Elem())
 	}
 }
+
+// TestDriveTimesOutWaitingForASlot pins the run budget while a run waits for its target's
+// concurrency slot: the wait ends in a run-budget timeout, and no slot stays held. The
+// second case has a free slot and a budget that is already spent, where the select in
+// acquireSlot may win the slot and must give it back.
+func TestDriveTimesOutWaitingForASlot(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		timeout string
+		full    bool
+	}{
+		{name: "slot is full", timeout: "30ms", full: true},
+		{name: "slot is free but the budget is spent", timeout: "1ns"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			cor := mocks.NewMockCorrelator(ctrl)
+			cor.EXPECT().Inject(gomock.Any(), gomock.Any()).Return("r").AnyTimes()
+			eng, err := Build(mustResolve(t, config.Config{Targets: map[string]config.Target{
+				"sut": {Adapter: "shell", Command: []string{"echo"}, MaxConcurrency: 1, RunTimeout: tt.timeout},
+			}}), mocks.NewMockTraceStore(ctrl), cor)
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			held := 0
+			if tt.full {
+				eng.sems["sut"] <- struct{}{}
+				held = 1
+			}
+			want := fmt.Sprintf(`engine: drive "sut": run timeout after %s (phase: drive): context deadline exceeded`, tt.timeout)
+			// Repeated because select picks at random between a free slot and a done context.
+			for range 20 {
+				_, err := eng.Drive(context.Background(), "sut", nil)
+				if err == nil || err.Error() != want {
+					t.Fatalf("Drive error = %v, want %q", err, want)
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Drive error %v does not wrap context.DeadlineExceeded", err)
+				}
+				if got := len(eng.sems["sut"]); got != held {
+					t.Fatalf("%d slots held after a timed-out drive, want %d", got, held)
+				}
+			}
+		})
+	}
+}
+
+// TestSingleDriveRefusesABaseURLTarget: a target with only http.base_url has no request
+// for a single drive to send, so the drive stops before a run id is issued instead of
+// reaching the driver with an empty URL.
+func TestSingleDriveRefusesABaseURLTarget(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	eng, err := Build(mustResolve(t, config.Config{Targets: map[string]config.Target{
+		"api": {Adapter: "http", HTTP: config.HTTP{BaseURL: "http://h"}},
+	}}), mocks.NewMockTraceStore(ctrl), mocks.NewMockCorrelator(ctrl)) // no Inject expected
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	const want = `engine: target "api" uses http.base_url; use "I send METHOD \"/path\"" instead`
+	if _, err := eng.Drive(context.Background(), "api", nil); err == nil || err.Error() != want {
+		t.Errorf("Drive error = %v, want %q", err, want)
+	}
+	for _, parallel := range []bool{false, true} {
+		if _, err := eng.DriveNInput(context.Background(), "api", nil, "{}", 2, parallel); err == nil || err.Error() != want {
+			t.Errorf("DriveNInput(parallel=%v) error = %v, want %q", parallel, err, want)
+		}
+	}
+}
