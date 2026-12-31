@@ -3,7 +3,7 @@
 *   **Author:** Antonio Cabrera ("Q" in this document)
 *   **Status:** Draft, revision 2 (after the consolidated review)
 *   **Date:** 2026-12-21
-*   **Review:** [review/consolidated_review_report.md](specs/017-http-chains/review/consolidated_review_report.md).
+*   **Review:** [review/consolidated_review_report.md](review/consolidated_review_report.md).
     Action items are cited as C1–C26.
 
 --------------------------------------------------------------------------------
@@ -935,12 +935,12 @@ The token `{{name}}` was chosen because `<x>` is Scenario Outline syntax, and
 
 *   [concepts_brief.md](concepts_brief.md): the brainstorm and its
     six-lens review.
-*   [review/](specs/017-http-chains/review/): the five stage reports and the consolidated review of
+*   [review/](review/): the five stage reports and the consolidated review of
     revision 1.
-*   [CLAUDE.md](CLAUDE.md): architecture invariants and testing rules.
-*   [docs/extending/stability.md](docs/extending/stability.md): the public
+*   [CLAUDE.md](../../CLAUDE.md): architecture invariants and testing rules.
+*   [docs/extending/stability.md](../../docs/extending/stability.md): the public
     surface and the three steps every surface change needs.
-*   [specs/016-message-ledger/](specs/016-message-ledger/): the ledger completeness
+*   [specs/016-message-ledger/](../016-message-ledger/): the ledger completeness
     contract that eventflow uses.
 
 ## Future Improvements

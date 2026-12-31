@@ -990,7 +990,7 @@ The token `{{name}}` was chosen because `<x>` is Scenario Outline syntax, and
 
 ## Additional Resources
 
-*   [concepts_brief.md](../../concepts_brief.md): the brainstorm and its
+*   [concepts_brief.md](concepts_brief.md): the brainstorm and its
     six-lens review.
 *   [review/](./review/): the five stage reports and the consolidated review of
     revision 1.
