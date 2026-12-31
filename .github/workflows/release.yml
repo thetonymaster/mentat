@@ -1,9 +1,10 @@
 name: release
-# Push a v* tag on a main commit to publish a GitHub release. How to cut one:
-# docs/releasing.md.
+# Publishes a GitHub release for a v* tag on a main commit. auto-tag.yml starts it for the
+# tags it creates; pushing a tag by hand works too. See docs/releasing.md.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:  # run it on a tag, not a branch: preflight rejects any other ref
 
 permissions:
   contents: read

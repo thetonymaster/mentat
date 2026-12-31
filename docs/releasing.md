@@ -3,9 +3,31 @@
 Pushing a `vMAJOR.MINOR.PATCH` tag publishes a GitHub release with `mentat` and
 `mentatctl` for Linux and macOS (amd64 and arm64).
 
-## Cut a release
+## Automatic releases
 
-You need [Task](https://taskfile.dev) and [Cocogitto](https://docs.cocogitto.io)
+Merging to `main` is enough. When `ci` passes there, `.github/workflows/auto-tag.yml` asks
+Cocogitto for the next version. If one is due, it moves the `Unreleased` notes in
+`CHANGELOG.md` under that version, commits and tags that, pushes both, and starts
+`release.yml` on the tag.
+
+It does not tag when:
+
+- no `feat:`, `fix:` or breaking commit landed since the last tag;
+- `CHANGELOG.md` has no `Unreleased` notes. The run shows a warning; the next merge that
+  adds notes releases everything since the last tag;
+- `main` moved on while `ci` ran. The newer commit has its own run.
+
+If the tag was pushed but `release.yml` did not start, start it yourself:
+
+```bash
+gh workflow run release.yml --ref v0.1.0
+```
+
+To stop automatic releases, run `gh workflow disable auto-tag.yml`.
+
+## Cut a release by hand
+
+Use this for a pre-release, or while automatic releases are off. You need [Task](https://taskfile.dev) and [Cocogitto](https://docs.cocogitto.io)
 (`brew install go-task cocogitto`).
 
 1. On an up-to-date `main`, see which version comes next:
