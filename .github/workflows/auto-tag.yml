@@ -1,5 +1,6 @@
 name: auto-tag
-# After ci passes on main, Cocogitto tags the next version and release.yml publishes it.
+# After ci passes on main, Cocogitto tags the next version of the binaries and of the skills
+# plugin; release.yml and plugin-release.yml publish them.
 # See docs/releasing.md.
 on:
   workflow_run:
@@ -22,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write  # push the version commit and the tag
-      actions: write   # start release.yml
+      actions: write   # start the release workflows
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,17 +52,29 @@ jobs:
           echo "$SHA256  cog.tar.gz" | sha256sum -c -
           mkdir cog && tar -xzf cog.tar.gz -C cog
           dirname "$(find "$PWD/cog" -type f -name cog)" >> "$GITHUB_PATH"
-      - name: tag the next version
+      - name: tag the binaries
         if: steps.head.outputs.current == 'true'
-        id: tag
+        id: mentat
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          scripts/auto-tag.sh
+          scripts/auto-tag.sh mentat
       # A tag pushed with GITHUB_TOKEN does not trigger release.yml, so start it here.
-      - name: start the release
-        if: steps.tag.outputs.tag != ''
+      - name: release the binaries
+        if: steps.mentat.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ steps.mentat.outputs.tag }}
         run: gh workflow run release.yml --ref "$TAG"
+      # In the same job, after the binaries: both push a commit to main, so two jobs would
+      # reject each other's push.
+      - name: tag the skills plugin
+        if: steps.head.outputs.current == 'true'
+        id: plugin
+        run: scripts/auto-tag.sh plugin
+      - name: release the skills plugin
+        if: steps.plugin.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plugin.outputs.tag }}
+        run: gh workflow run plugin-release.yml --ref "$TAG"

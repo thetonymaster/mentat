@@ -1,9 +1,11 @@
 name: plugin-release
-# Push a mentat--v* tag on a main commit to publish the skills plugin. The binaries have
-# their own pipeline (release.yml, v* tags). How to cut one: docs/releasing.md.
+# Publishes the skills plugin for a mentat--v* tag on a main commit. auto-tag.yml starts it
+# for the tags it creates; pushing a tag by hand works too. The binaries have their own
+# pipeline (release.yml, v* tags). See docs/releasing.md.
 on:
   push:
     tags: ['mentat--v*']
+  workflow_dispatch:  # run it on a tag, not a branch: the check job rejects any other ref
 
 permissions:
   contents: read

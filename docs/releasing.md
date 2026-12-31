@@ -8,19 +8,22 @@ Pushing a `vMAJOR.MINOR.PATCH` tag publishes a GitHub release with `mentat` and
 Merging to `main` is enough. When `ci` passes there, `.github/workflows/auto-tag.yml` asks
 Cocogitto for the next version. If one is due, it moves the `Unreleased` notes in
 `CHANGELOG.md` under that version, commits and tags that, pushes both, and starts
-`release.yml` on the tag.
+`release.yml` on the tag. It then does the same for the skills plugin, with its own
+changelog, `mentat--v*` tags and `plugin-release.yml`.
 
-It does not tag when:
+For each of the two, it does not tag when:
 
-- no `feat:`, `fix:` or breaking commit landed since the last tag;
-- `CHANGELOG.md` has no `Unreleased` notes. The run shows a warning; the next merge that
+- no `feat:`, `fix:` or breaking commit landed since its last tag (for the plugin, only
+  commits that touch `plugins/mentat` count);
+- its changelog has no `Unreleased` notes. The run shows a warning; the next merge that
   adds notes releases everything since the last tag;
 - `main` moved on while `ci` ran. The newer commit has its own run.
 
-If the tag was pushed but `release.yml` did not start, start it yourself:
+If a tag was pushed but its workflow did not start, start it yourself:
 
 ```bash
 gh workflow run release.yml --ref v0.1.0
+gh workflow run plugin-release.yml --ref mentat--v0.1.0
 ```
 
 To stop automatic releases, run `gh workflow disable auto-tag.yml`.
@@ -95,7 +98,8 @@ Run `task release` again only if `task version` prints a new version.
 ## Release the skills plugin
 
 The Claude Code plugin in `plugins/mentat` has its own version, changelog and
-`mentat--vX.Y.Z` tags. Releasing it does not release the binaries, or the reverse.
+`mentat--vX.Y.Z` tags. Releasing it does not release the binaries, or the reverse. Merges to `main` release it
+[automatically](#automatic-releases); to do it by hand:
 
 1. `task plugin-version` prints the next version. Only commits that touch
    `plugins/mentat` count.
