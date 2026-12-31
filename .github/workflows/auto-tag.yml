@@ -1,0 +1,81 @@
+name: auto-tag
+# After ci passes on main, Cocogitto tags the next version of the binaries and of the skills
+# plugin; release.yml and plugin-release.yml publish them.
+# See docs/releasing.md.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    # The event check matters: a fork's pull request from a branch named main also
+    # matches the branches filter above.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    # On the job, not the workflow: a run that the condition above skips must not replace
+    # a pending run that would tag.
+    concurrency:
+      group: auto-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write  # push the version commit and the tag
+      actions: write   # start the release workflows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0  # cog reads the tags and history
+      # Only tag the commit ci tested. If main has moved on, the newer commit has its own run.
+      - name: main is still the tested commit
+        id: head
+        env:
+          TESTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ "$head" = "$TESTED" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ci tested $TESTED but main is at $head: leaving it to the newer run"
+          fi
+      - name: install cocogitto
+        if: steps.head.outputs.current == 'true'
+        env:
+          VERSION: 7.0.0
+          SHA256: e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o cog.tar.gz "https://github.com/cocogitto/cocogitto/releases/download/$VERSION/cocogitto-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  cog.tar.gz" | sha256sum -c -
+          mkdir cog && tar -xzf cog.tar.gz -C cog
+          dirname "$(find "$PWD/cog" -type f -name cog)" >> "$GITHUB_PATH"
+      - name: tag the binaries
+        if: steps.head.outputs.current == 'true'
+        id: mentat
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/auto-tag.sh mentat
+      # A tag pushed with GITHUB_TOKEN does not trigger release.yml, so start it here.
+      - name: release the binaries
+        if: steps.mentat.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.mentat.outputs.tag }}
+        run: gh workflow run release.yml --ref "$TAG"
+      # In the same job, after the binaries: both push a commit to main, so two jobs would
+      # reject each other's push.
+      - name: tag the skills plugin
+        if: steps.head.outputs.current == 'true'
+        id: plugin
+        run: scripts/auto-tag.sh plugin
+      - name: release the skills plugin
+        if: steps.plugin.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plugin.outputs.tag }}
+        run: gh workflow run plugin-release.yml --ref "$TAG"

@@ -3,9 +3,34 @@
 Pushing a `vMAJOR.MINOR.PATCH` tag publishes a GitHub release with `mentat` and
 `mentatctl` for Linux and macOS (amd64 and arm64).
 
-## Cut a release
+## Automatic releases
 
-You need [Task](https://taskfile.dev) and [Cocogitto](https://docs.cocogitto.io)
+Merging to `main` is enough. When `ci` passes there, `.github/workflows/auto-tag.yml` asks
+Cocogitto for the next version. If one is due, it moves the `Unreleased` notes in
+`CHANGELOG.md` under that version, commits and tags that, pushes both, and starts
+`release.yml` on the tag. It then does the same for the skills plugin, with its own
+changelog, `mentat--v*` tags and `plugin-release.yml`.
+
+For each of the two, it does not tag when:
+
+- no `feat:`, `fix:` or breaking commit landed since its last tag (for the plugin, only
+  commits that touch `plugins/mentat` count);
+- its changelog has no `Unreleased` notes. The run shows a warning; the next merge that
+  adds notes releases everything since the last tag;
+- `main` moved on while `ci` ran. The newer commit has its own run.
+
+If a tag was pushed but its workflow did not start, start it yourself:
+
+```bash
+gh workflow run release.yml --ref v0.1.0
+gh workflow run plugin-release.yml --ref mentat--v0.1.0
+```
+
+To stop automatic releases, run `gh workflow disable auto-tag.yml`.
+
+## Cut a release by hand
+
+Use this for a pre-release, or while automatic releases are off. You need [Task](https://taskfile.dev) and [Cocogitto](https://docs.cocogitto.io)
 (`brew install go-task cocogitto`).
 
 1. On an up-to-date `main`, see which version comes next:
@@ -73,7 +98,8 @@ Run `task release` again only if `task version` prints a new version.
 ## Release the skills plugin
 
 The Claude Code plugin in `plugins/mentat` has its own version, changelog and
-`mentat--vX.Y.Z` tags. Releasing it does not release the binaries, or the reverse.
+`mentat--vX.Y.Z` tags. Releasing it does not release the binaries, or the reverse. Merges to `main` release it
+[automatically](#automatic-releases); to do it by hand:
 
 1. `task plugin-version` prints the next version. Only commits that touch
    `plugins/mentat` count.
