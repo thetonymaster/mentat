@@ -70,6 +70,28 @@ task version
 
 Run `task release` again only if `task version` prints a new version.
 
+## Release the skills plugin
+
+The Claude Code plugin in `plugins/mentat` has its own version, changelog and
+`mentat--vX.Y.Z` tags. Releasing it does not release the binaries, or the reverse.
+
+1. `task plugin-version` prints the next version. Only commits that touch
+   `plugins/mentat` count.
+2. `task plugin-release` moves the notes in `plugins/mentat/CHANGELOG.md`, sets the version
+   in `plugin.json`, commits and tags.
+3. Push with the command it prints, such as
+   `git push --atomic origin main mentat--v0.1.0`.
+
+`.github/workflows/plugin-release.yml` then checks the tag, runs `task plugin-check` and
+creates a GitHub release with a zip of the plugin.
+
+- Users get an update only when the version in `plugin.json` changes. The marketplace
+  serves the files on `main`, so a new install between two releases already gets the
+  unreleased text.
+- The binaries' version counts every commit, plugin ones included: after a
+  `feat(plugin):` commit, `task version` proposes a minor bump. If nothing else changed,
+  there is nothing to release: `task release` stops because `CHANGELOG.md` has no notes.
+
 ## If it fails
 
 - **Before publish:** nothing was released. Re-run a flaky job. If the fix needs a

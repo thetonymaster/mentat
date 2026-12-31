@@ -1,0 +1,66 @@
+name: plugin-release
+# Push a mentat--v* tag on a main commit to publish the skills plugin. The binaries have
+# their own pipeline (release.yml, v* tags). How to cut one: docs/releasing.md.
+on:
+  push:
+    tags: ['mentat--v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+      # Claude Code offers an update only when this version changes, so a tag that
+      # disagrees with it would publish a release that nobody receives.
+      - name: manifest version matches the tag
+        run: |
+          version="$(jq -r .version plugins/mentat/.claude-plugin/plugin.json)"
+          if [ "mentat--v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag is $GITHUB_REF_NAME, but plugin.json has version \"$version\""
+            exit 1
+          fi
+      - name: changelog has notes for this tag
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME#mentat--}" plugins/mentat/CHANGELOG.md
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.55.0
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358  # keep in step with ci.yml
+      - run: task plugin-check
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    # One publish at a time per tag, never cancelled halfway.
+    concurrency:
+      group: plugin-release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write  # create the release
+    steps:
+      - uses: actions/checkout@v4
+      - name: create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#mentat--}"
+          scripts/release-notes.sh "$version" plugins/mentat/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          zip="$RUNNER_TEMP/mentat-skills_${version#v}.zip"
+          git archive --format=zip --output="$zip" "HEAD:plugins/mentat"
+          # --latest=false: "latest" on the releases page stays with the binaries.
+          flags=(--verify-tag --latest=false --title "Mentat skills $version" --notes-file "$RUNNER_TEMP/notes.md")
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$zip" "${flags[@]}"

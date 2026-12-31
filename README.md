@@ -358,6 +358,18 @@ The guides under [`docs/extending`](docs/extending) walk each seam:
 that imports only the facade and drives a feature green — the CI-enforced proof the
 surface suffices.
 
+## Claude Code skills
+
+This repository is also a Claude Code marketplace. Its plugin has skills to write, extend
+and maintain Mentat scenarios in your own project:
+
+```text
+/plugin marketplace add thetonymaster/mentat
+/plugin install mentat@mentat
+```
+
+See [`plugins/mentat`](plugins/mentat/README.md).
+
 ## Layout
 
 - `cmd/mentat` — the behaviour-test runner (embeds godog)

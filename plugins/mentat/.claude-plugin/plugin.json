@@ -1,0 +1,19 @@
+{
+  "name": "mentat",
+  "version": "0.0.0",
+  "description": "Write, extend and maintain Mentat behaviour tests for AI agents and microservices",
+  "author": {
+    "name": "Antonio Cabrera",
+    "url": "https://github.com/thetonymaster"
+  },
+  "homepage": "https://github.com/thetonymaster/mentat/tree/main/plugins/mentat",
+  "repository": "https://github.com/thetonymaster/mentat",
+  "license": "MIT",
+  "keywords": [
+    "testing",
+    "bdd",
+    "gherkin",
+    "opentelemetry",
+    "agents"
+  ]
+}

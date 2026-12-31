@@ -1,0 +1,22 @@
+# Versions the skills plugin on its own, with mentat--vX.Y.Z tags (the format Claude Code
+# resolves plugin versions from). Used by `task plugin-release`; see docs/releasing.md.
+#
+# Kept apart from the root cog.toml on purpose: once a cocogitto config declares packages,
+# `bump --auto` counts only commits that touch a package, so declaring this one there
+# would stop Go commits from ever releasing the binaries (measured on cocogitto 7.0.0).
+tag_prefix = "v"
+monorepo_version_separator = "--"
+branch_whitelist = ["main"]
+ignore_merge_commits = true
+
+# The plugin's CHANGELOG.md is written by hand, like the root one.
+disable_changelog = true
+
+# Hooks run in plugins/mentat.
+[monorepo.packages.mentat]
+path = "plugins/mentat"
+pre_bump_hooks = [
+  "../../scripts/promote-changelog.sh {{version}}",
+  "../../scripts/set-plugin-version.sh {{version}} .claude-plugin/plugin.json",
+]
+post_bump_hooks = ["echo 'Publish with: git push --atomic origin main {{version_tag}}'"]
