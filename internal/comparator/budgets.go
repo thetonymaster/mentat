@@ -2,6 +2,7 @@ package comparator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -82,17 +83,39 @@ func (b budgets) Compare(_ context.Context, ev core.Evidence, e core.Expectation
 }
 
 // tokenSum returns the run's total gen_ai input+output tokens. It is TokensInOut
-// added up, so budgets, cel and the summary never disagree (§5).
+// added up, so budgets and cel always agree (§5). They also match the summary whenever
+// usage is present; without it tokenSum errors and the summary prints 0.
+//
+// Usage must be present: when no span carries an input or output token attribute the
+// total is unknown, not 0, and that is an error (018). A value of "0" is present.
+// TokensInOut stays lenient, because reports and mentatctl render such a run. It runs
+// first, so malformed or mismatched usage keeps its own error. The guard text has no
+// "budgets: " prefix: the step layer adds the comparator name.
 func tokenSum(t *trace.Trace) (int, error) {
 	in, out, err := TokensInOut(t)
 	if err != nil {
 		return 0, err
+	}
+	if !hasTokenUsage(t) {
+		return 0, errors.New("tokens not available: no span carries " + genai.InTokens + " or " + genai.OutTokens +
+			"; instrument the agent's model calls with gen_ai usage attributes, or drop the token assertion" +
+			" (on a request-scoped target, the spans carrying usage may also have arrived after the completeness window)")
 	}
 	total, ok := addCounts(in, out)
 	if !ok {
 		return 0, fmt.Errorf("budgets: %d input and %d output tokens overflow int", in, out)
 	}
 	return total, nil
+}
+
+// hasTokenUsage reports whether any span carries an input or output token attribute.
+func hasTokenUsage(t *trace.Trace) bool {
+	for _, s := range t.Spans {
+		if s.Attr(genai.InTokens) != "" || s.Attr(genai.OutTokens) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // deriveCost adds up the run's cost items (see costItems) and reports whether any

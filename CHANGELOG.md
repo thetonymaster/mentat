@@ -173,6 +173,47 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
 ### Changed
 
+- **BREAKING (assertions): token and tool assertions error on an uninstrumented trace (018).**
+  A suite that passed before may now fail. When no span carries the attribute an assertion
+  reads, the assertion has checked nothing, so it is now an error that names the missing
+  attributes and how to fix them.
+
+  **Tokens.** `total tokens are under N`, CEL `tokens` and aggregate CEL `r.tokens` used to
+  read a trace with no `gen_ai.usage.input_tokens` or `gen_ai.usage.output_tokens` as a
+  total of 0, and passed. They now error with `tokens not available: …`. An explicit `0`
+  counts as present, malformed or mismatched usage keeps its own error, and expressions
+  that do not read `tokens` are unaffected. Reports and `mentatctl` still render such a run.
+
+  A run answered from a cache has no usage span, so its token assertion now fails. Under
+  `@runs(N)`, one such run fails the whole aggregate expression that reads `tokens`, and
+  `runs.filter(...)` cannot exclude it. Runs that failed are not checked. On a
+  request-scoped target without strict or ledger completeness, a usage span that arrives
+  after the settle window has the same effect.
+
+  **Tool steps.** On a trace where no span carries `gen_ai.operation.name`, no tool call can
+  be seen, so `the tool "x" is never called` and `the tool "x" is called at most N times`
+  counted zero calls and passed. They now error with `tool calls not observable: …`.
+  `the agent calls tools in order:` already failed there, with
+  `expected tool "x" not found in order`; it now fails with the same error as the other two.
+  An instrumented agent that called no tools still passes the first two. Service steps are
+  unaffected, and reports still render traces from non-agent targets.
+
+  **CEL `tools`.** CEL `tools` and aggregate CEL `r.tools` read an empty list on such a
+  trace, so `!("x" in tools)` passed. They now error with the same
+  `tool calls not observable: …`. An instrumented agent that called no tools still gets an
+  empty list, and expressions that do not read `tools` are unaffected. Under `@runs(N)`,
+  one uninstrumented run fails the whole aggregate expression that reads `r.tools`, and
+  `runs.filter(...)` cannot exclude it. Runs that failed are not checked. This also reaches
+  microservice scenarios: an expression that reads `tools` or `r.tools` on a target with no
+  gen_ai spans now errors, so drop the reference there.
+
+  The check needs only one gen_ai span, so it does not notice tool spans recorded under
+  another operation name. If a scenario expects at least one tool call, add a positive
+  control: pair `the tool "x" is never called` with
+  `a span matching "gen_ai.operation.name=execute_tool" exists`. Leave it out where calling
+  no tools is a healthy result, because it would fail that run. It catches only the loss of
+  every `execute_tool` span, not one renamed span among correctly named ones.
+
 - **Tokens and cost repeated on nested spans are counted once.** Mentat added
   `gen_ai.usage.*` over every span, so instrumentation that puts one call's usage on the
   agent run, the call and the provider request was counted three times. Measured with

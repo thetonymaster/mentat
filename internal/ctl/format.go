@@ -16,7 +16,8 @@ import (
 // US7 appends tokens (in/out), cost, latency envelope (ms) and the root trace ids.
 // Every metric reuses the single-source Evidence derivation — comparator.TokensInOut,
 // comparator.CostOrZero (pricing table, same unknown/ambiguous-model rules) and
-// Trace.Envelope — so the summary never disagrees with comparators or reports.
+// Trace.Envelope — so the summary matches comparators and reports whenever the data is
+// present. Without it the summary prints 0, where a token or cost assertion errors.
 // A malformed token/cost value is a hard, wrapped error, never a fabricated number.
 func RenderSummary(ev core.Evidence, pricing core.Pricing) (string, error) {
 	in, out, err := comparator.TokensInOut(ev.Trace)

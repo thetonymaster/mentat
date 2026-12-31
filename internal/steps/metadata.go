@@ -185,21 +185,21 @@ var stepDefs = []stepDef{
 	{
 		group:   "Sequence",
 		pattern: `^the agent calls tools in order:$`,
-		summary: "Asserts the agent invoked the listed tools in the given relative order.",
+		summary: "Asserts the agent invoked the listed tools in the given relative order. Errors if no span carries gen_ai.operation.name.",
 		example: "Then the agent calls tools in order:\n  | search    |\n  | summarize |",
 		handler: func(w *world) any { return w.toolsInOrder },
 	},
 	{
 		group:   "Sequence",
 		pattern: `^the tool "([^"]+)" is never called$`,
-		summary: "Asserts the named tool is never invoked during the run.",
+		summary: "Asserts the named tool is never invoked during the run. Errors if no span carries gen_ai.operation.name. If the scenario expects at least one tool call, pair it with a span matching \"gen_ai.operation.name=execute_tool\" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.",
 		example: `Then the tool "delete_record" is never called`,
 		handler: func(w *world) any { return w.toolNeverCalled },
 	},
 	{
 		group:   "Sequence",
 		pattern: `^the tool "([^"]+)" is called at most (\d+) times$`,
-		summary: "Bounds how many times the named tool may be invoked.",
+		summary: "Bounds how many times the named tool may be invoked. Errors if no span carries gen_ai.operation.name.",
 		example: `Then the tool "search" is called at most 3 times`,
 		handler: func(w *world) any { return w.toolCalledAtMost },
 	},
@@ -222,7 +222,7 @@ var stepDefs = []stepDef{
 	{
 		group:   "Budgets",
 		pattern: `^total tokens are under (\d+)$`,
-		summary: "Asserts the run's total token usage is below the given ceiling.",
+		summary: "Asserts the run's total token usage is below the given ceiling. Errors if no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens.",
 		example: `Then total tokens are under 5000`,
 		handler: func(w *world) any { return w.tokensUnder },
 	},

@@ -72,7 +72,7 @@ When I send the request with body fixture "bodies/order.json"
 
 #### `^the agent calls tools in order:$`
 
-Asserts the agent invoked the listed tools in the given relative order.
+Asserts the agent invoked the listed tools in the given relative order. Errors if no span carries gen_ai.operation.name.
 
 ```gherkin
 Then the agent calls tools in order:
@@ -82,7 +82,7 @@ Then the agent calls tools in order:
 
 #### `^the tool "([^"]+)" is never called$`
 
-Asserts the named tool is never invoked during the run.
+Asserts the named tool is never invoked during the run. Errors if no span carries gen_ai.operation.name. If the scenario expects at least one tool call, pair it with a span matching "gen_ai.operation.name=execute_tool" exists to catch a trace whose tool spans were all renamed; one renamed span among correctly named ones still passes.
 
 ```gherkin
 Then the tool "delete_record" is never called
@@ -90,7 +90,7 @@ Then the tool "delete_record" is never called
 
 #### `^the tool "([^"]+)" is called at most (\d+) times$`
 
-Bounds how many times the named tool may be invoked.
+Bounds how many times the named tool may be invoked. Errors if no span carries gen_ai.operation.name.
 
 ```gherkin
 Then the tool "search" is called at most 3 times
@@ -118,7 +118,7 @@ Then the service "audit" is never called
 
 #### `^total tokens are under (\d+)$`
 
-Asserts the run's total token usage is below the given ceiling.
+Asserts the run's total token usage is below the given ceiling. Errors if no span carries gen_ai.usage.input_tokens or gen_ai.usage.output_tokens.
 
 ```gherkin
 Then total tokens are under 5000
@@ -515,11 +515,11 @@ expression references are bound; the trace-derived ones require a resolved trace
 | `body` | dyn | response body parsed as JSON (bound only when referenced) |
 | `bodyText` | string | raw response body |
 | `answer` | string | extracted answer text |
-| `tokens` | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error |
+| `tokens` | int | total tokens across the trace; usage repeated on nested spans counts once, and nested usage that does not match is an error; errors if no span carries `gen_ai.usage.input_tokens` or `gen_ai.usage.output_tokens` |
 | `cost` | double | total cost in USD, emitted or via the pricing table; nested cost follows the same rule as `tokens` |
 | `latencyMs` | int | wall-clock envelope in milliseconds |
 | `errors` | int | number of ERROR-status spans |
-| `tools` | list(string) | tool-call names, in call order |
+| `tools` | list(string) | tool-call names, in call order; errors if no span carries `gen_ai.operation.name` |
 | `services` | list(string) | service names, in call order |
 
 **Aggregate binding** (`the runs satisfy`). `runs` is a list with one
@@ -528,6 +528,7 @@ record per run; each record carries `runId` (string), `failed` (bool),
 `bodyText` (string), `answer` (string), `tokens` (int),
 `cost` (double), `errors` (int), `latencyMs` (int),
 `tools` (list(string)), and `services` (list(string)).
+`tokens` and `tools` error as in the single-run table.
 
 Alongside CEL's built-in list macros (`all`, `exists`, `filter`,
 `map`, `size`), these aggregate macros reduce a projected metric
