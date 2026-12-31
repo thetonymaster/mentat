@@ -5,6 +5,8 @@ Notable changes to the Mentat skills plugin. Mentat itself has its
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-31
+
 ### Added
 
 - `write-scenarios`: set Mentat up in a project and write behaviour scenarios, with
