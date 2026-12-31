@@ -53,7 +53,7 @@ body and status for result and response steps, the trace for the rest.
 - **The output or the behaviour differs:** the SUT varies. If every variant is
   acceptable, assert the property they share. If only a rate is acceptable, assert the
   rate in a `@runs(N)` scenario; the `mentat:write-scenarios` skill has an example.
-  An HTTP chain cannot take that tag: judge its rate over separate `mentat run`s.
+  An HTTP chain refuses N above 1: judge its rate over separate `mentat run`s.
 
 Retrying until green hides both causes.
 
