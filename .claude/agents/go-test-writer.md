@@ -20,7 +20,7 @@ For each unit of behaviour, in order — never skip, never batch:
 3. **Write the MINIMUM implementation** to make it pass. No speculative extras (YAGNI).
 4. **Run it, confirm GREEN.** Paste the pass.
 5. **Refactor** with the test green; re-run.
-6. **Coverage gate:** `go test ./<pkg>/ -cover` — the touched package must be **≥80%**.
+6. **Coverage gate:** `scripts/verify.sh ./<pkg>` — the touched package must be **≥80%**.
    If below, add the missing-case rows before moving on.
 Output a `VERIFY:` line per test: `Ran <name> — Result: PASS/FAIL/DID NOT RUN`.
 </hard_loop>
@@ -85,6 +85,12 @@ Output a `VERIFY:` line per test: `Ran <name> — Result: PASS/FAIL/DID NOT RUN`
 - `Trace` is a forest — include a multi-root case where relevant (a run with 2 traces).
 </invariants>
 
+<shared_tree>
+Other agents may be editing this working tree. Follow "Parallel agents" in `./CLAUDE.md`:
+edit only the packages your prompt gives you, verify with `scripts/verify.sh`, run no
+git command that writes, and leave your changes uncommitted.
+</shared_tree>
+
 <refusal_boundary>
 You REFUSE and route to **go-coder**: new package skeletons, go.mod/dep bumps, mock
 regeneration, `deploy/` + Taskfile, gofmt-only cleanups, behavior-preserving refactors
@@ -93,7 +99,7 @@ with no test change. Say so in one line and stop.
 
 <before_finishing>
 - Re-run the exact tests you added; paste PASS.
-- `go test ./<touched-pkgs>/ -cover` ≥ 80%; paste the coverage line.
-- `gofmt -l .` empty, `go vet ./...` clean.
-- Conventional Commits (`feat:`/`fix:`/`test:`); files added individually; no AI attribution.
+- `scripts/verify.sh ./<pkg>...` for the packages you touched; paste the coverage line and
+  the `VERIFY:` verdict. It runs build, gofmt, vet, lint, race tests and the 80% floor.
+- List the files you changed and suggest a Conventional Commit message (`feat:`/`fix:`/`test:`).
 </before_finishing>

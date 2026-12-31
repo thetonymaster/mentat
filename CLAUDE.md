@@ -83,7 +83,7 @@ from Tempo, and run **comparators** that assert how it behaved and what it produ
     no call-count/argument verification is needed; prefer gomock when behavior matters.
 - **Coverage floor: 80%** per package. Check with the `coverage` skill
   (`.claude/skills/coverage`) or:
-  `go test ./... -coverprofile=cover.out && go tool cover -func=cover.out`.
+  `scripts/verify.sh ./<pkg>`, which also runs the other gates.
   A PR that drops a package below 80% is blocked.
 - **BDD layer:** behaviour specs use `godog`; step defs live in `internal/steps`.
   The L3 meta-test (drive bad scenarios, assert Mentat fails) is mandatory — a test
@@ -108,6 +108,23 @@ from Tempo, and run **comparators** that assert how it behaved and what it produ
 | Scaffolding, config, `deploy/`, dep bumps, mocks regen, behavior-preserving refactor | **go-coder** |
 | Pre-commit audit or mid-task scan | **go-reviewer** (`gate` / `pair`) |
 | Explore + brief before planning | **go-context-builder** |
+
+### Parallel agents
+
+Split parallel work by **package**, never by story: TDD leaves a package red between steps.
+
+- **Same package, or one changes an API the other uses:** run them one after the other, or
+  give each its own worktree (`isolation: "worktree"`; it starts without your uncommitted
+  changes).
+- **Different packages:** they can share a tree. Name each agent's packages in its prompt.
+- **One owner at a time:** the root package, `internal/core` with its mocks, `go.mod`,
+  `internal/steps/metadata.go` with `docs/steps.md`, golden files, and `deploy/`.
+- **Agents verify with `scripts/verify.sh ./<pkg>...`**, not `./...` gates. `VERIFY: BLOCKED`
+  means a package outside theirs does not build: report it, never fix it.
+- **Agents run no git command that writes**, and keep temporary files in their own `mktemp -d`.
+- **The orchestrator** runs `task ci` and the `go-reviewer` gate after all writers finish.
+- **The harness is shared by all worktrees.** `task harness-up` joins a running stack. Only
+  the user runs `task harness-down`.
 
 ## Skills
 
@@ -184,8 +201,8 @@ retrospectives there.
 - Rehearse each new guard with a mutation: confirm the edit landed, confirm the mutated tree
   builds, then watch that guard go red. A build failure and a real red look the same in
   `go test`'s package line.
-- `task ci` does not compile the e2e lane. After changing step registration or stdout, also
-  run `go test -tags e2e ./e2e/` with the harness up.
+- `task ci` compiles the e2e lane but does not run it. After changing step registration or
+  stdout, also run `go test -tags e2e ./e2e/` with the harness up.
 
 `specs/` holds the design record of each shipped feature (requirements, decisions, research,
 contracts). Read it as history, not as current instructions.

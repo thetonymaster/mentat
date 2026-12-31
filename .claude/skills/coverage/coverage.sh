@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # Run Go tests with coverage and enforce Mentat's per-package floor (default 80%).
-# Portable between macOS (BSD) and Linux. Usage: coverage.sh [path] [min]
+# Portable between macOS (BSD) and Linux. Usage: coverage.sh [paths] [min]
+# [paths] is one argument; separate several packages with spaces.
 set -uo pipefail
 
 PATH_ARG="${1:-./...}"
 MIN="${2:-${COVERAGE_MIN:-80}}"
-PROFILE="cover.out"
+# A private profile per run: with a shared cover.out, overlapping runs report each
+# other's functions. Set COVERAGE_PROFILE to keep the profile.
+if [ -n "${COVERAGE_PROFILE:-}" ]; then
+  PROFILE="${COVERAGE_PROFILE}"
+else
+  PROFILE="$(mktemp "${TMPDIR:-/tmp}/mentat-cover.XXXXXX")" || exit 1
+  trap 'rm -f "${PROFILE}"' EXIT
+fi
 
 # COVERAGE_RACE=1 adds -race so a single test run does double duty (race detection
 # + coverage), letting CI drop a separate `go test -race` step. Default off: local
@@ -19,7 +27,9 @@ fi
 
 echo "==> go test ${PATH_ARG} ${RACE_FLAG} (floor: ${MIN}%)"
 # -covermode=atomic is safe under parallel/-race. Capture output AND keep a profile.
-TEST_OUT="$(go test "${PATH_ARG}" ${RACE_FLAG} -covermode=atomic -coverprofile="${PROFILE}" -cover 2>&1)"
+# PATH_ARG is unquoted so that several packages split into separate arguments.
+# shellcheck disable=SC2086
+TEST_OUT="$(go test ${PATH_ARG} ${RACE_FLAG} -covermode=atomic -coverprofile="${PROFILE}" -cover 2>&1)"
 TEST_RC=$?
 echo "${TEST_OUT}"
 

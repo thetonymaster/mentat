@@ -66,5 +66,6 @@ Directories without source code have no contract: `docs/`, `specs/`, `features/`
 ## System Verification
 
 - Unit tests: `go test ./...`
-- The local CI gate: `task ci` (lint, tests with the race detector, coverage, and the `examples/kafkaecho` module). It does not check the generated mocks, but CI does: after changing a `core` interface, run `go generate ./...` and commit the result.
-- End to end: `task harness-up`, then `go test -count=1 -tags e2e ./e2e/`. `task ci` does not compile these tests.
+- Some packages only: `scripts/verify.sh ./internal/cel` runs every gate on the named packages. Safe while other agents edit the same tree.
+- The local CI gate: `task ci` (lint, a compile check of the e2e tests, tests with the race detector, coverage, and the `examples/kafkaecho` module). It does not check the generated mocks, but CI does: after changing a `core` interface, run `go generate ./...` and commit the result.
+- End to end: `task harness-up`, then `go test -count=1 -tags e2e ./e2e/`. `task ci` compiles these tests but does not run them.

@@ -105,9 +105,12 @@ route it to `go-coder`. Wiring a brand-new assertion is `new-comparator` work.
 
 ```
 task harness-up                                   # Tempo + Collector (+ orderflow for service path)
-go test -tags e2e ./e2e/ -run <TestName> -parallel 16 -v
-task harness-down
+go test -count=1 -tags e2e ./e2e/ -run <TestName> -parallel 16 -v
 ```
+
+Leave the harness running: every worktree shares it, and stopping it deletes the traces
+of other runs. The orderflow containers may come from another worktree's build, so a
+change to `tracelab/orderflow` needs a restart, which is the user's decision.
 
 Confirm the new case behaves: a "must go red" case FAILS mentat and prints the
 `reason`; a "must pass" case exits zero. Paste the run output — don't assert

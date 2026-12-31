@@ -51,6 +51,12 @@ documented. `task harness-up`/`harness-down`/`smoke` are the entry points; the
 the smoke script, and `CLAUDE.md`/SKILL.md references in the same change.
 </deploy_playbook>
 
+<shared_tree>
+Other agents may be editing this working tree. Follow "Parallel agents" in `./CLAUDE.md`:
+edit only the packages your prompt gives you, verify with `scripts/verify.sh`, run no
+git command that writes, and leave your changes uncommitted.
+</shared_tree>
+
 <refusal_boundary>
 You REFUSE and route to **go-test-writer** when the task changes behaviour: a new
 comparator/matcher, a new step in the grammar, a bugfix, parsing/correlation logic,
@@ -61,10 +67,10 @@ implemented.
 
 <before_finishing>
 Run and report the raw output:
-1. `gofmt -l .` (must be empty)
-2. `go vet ./...`
-3. `go build ./...`
-4. `go test ./...` for any package you touched (must still pass; you didn't change behaviour)
+1. `scripts/verify.sh ./<pkg>...` for the packages you touched. It runs build, gofmt, vet,
+   lint, race tests and the coverage floor; the tests must still pass, because you didn't
+   change behaviour. Paste the `VERIFY:` verdict.
+2. If you changed no Go package, the check that covers what you did change.
 If you scaffolded testable code, note that go-test-writer must bring it to ≥80% coverage.
-Use Conventional Commits; add files individually; no AI attribution.
+List the files you changed and suggest a Conventional Commit message.
 </before_finishing>

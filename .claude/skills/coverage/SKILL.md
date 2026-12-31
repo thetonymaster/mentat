@@ -12,13 +12,14 @@ Runs the test suite with coverage and enforces Mentat's **80% per-package** floo
 ## Usage
 
 ```bash
-.claude/skills/coverage/coverage.sh [path] [min]
+.claude/skills/coverage/coverage.sh [paths] [min]
 ```
 
 | Call | What it does |
 | --- | --- |
 | `coverage.sh` | Cover `./...` at the 80% floor |
 | `coverage.sh ./internal/comparator/` | Cover one package/subtree |
+| `coverage.sh "./internal/cel ./internal/trace"` | Cover several packages (one quoted argument) |
 | `coverage.sh ./... 85` | Raise the floor to 85% for this run |
 
 Override the floor via env too: `COVERAGE_MIN=90 coverage.sh`.
@@ -37,6 +38,7 @@ Override the floor via env too: `COVERAGE_MIN=90 coverage.sh`.
   covers `cmd/*` entrypoints and generated `mocks/` packages. If a *library* package
   shows up there, it needs tests (write them via go-test-writer).
 - Uses `-covermode=atomic` so it is safe with the parallel/`-race` runs Mentat uses.
-- The profile is written to `cover.out` (git-ignored); open the HTML view with
-  `go tool cover -html=cover.out` for line-level gaps.
+- Each run uses its own temporary profile, so concurrent runs are safe. To keep one for
+  line-level gaps, name it: `COVERAGE_PROFILE=<file>.out coverage.sh ./internal/cel`,
+  then `go tool cover -html=<file>.out`.
 - This is the same gate `go-reviewer` runs in `gate` mode.

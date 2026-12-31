@@ -19,17 +19,26 @@ tasks:
 
   # Listed as cmds, not deps: deps run in parallel, and test and cover would compete.
   ci:
-    desc: Run the full local gate (lint, test, cover, example)
+    desc: Run the full local gate (lint, e2e compile, test, cover, example)
     cmds:
       - task: lint
+      - go vet -tags e2e ./e2e/
       - task: test
       - task: cover
       - task: example
 
+  # The cache is per worktree: the default one is shared, and returns findings with a
+  # sibling worktree's paths, which the exclusions in .golangci.yml then do not match.
+  # GOTOOLCHAIN is the go.mod version, as in CI: golangci-lint cannot read export data
+  # from a Go newer than the one it was built with.
   lint:
-    desc: Run golangci-lint
+    desc: Run golangci-lint (task lint -- ./internal/cel for some packages)
+    env:
+      GOLANGCI_LINT_CACHE: '{{.ROOT_DIR}}/.task/golangci-lint'
+      GOTOOLCHAIN:
+        sh: awk '$1 == "go" { print "go" $2 }' go.mod
     cmds:
-      - golangci-lint run ./...
+      - golangci-lint run --allow-parallel-runners {{.CLI_ARGS | default "./..."}}
 
   # examples/kafkaecho is a SEPARATE Go module, so the root `go test ./...` never
   # reaches it; this task is what covers it in CI (spec 007 SC-001). The last command
@@ -80,14 +89,19 @@ tasks:
       - go run ./tracelab/researchbot/cmd/capture
       - go run ./tracelab/orderflow/cmd/capture
 
+  # One stack serves every worktree. Without --no-recreate, `up` from a second worktree
+  # replaces the containers and loses the traces of runs in progress. To apply a change
+  # to deploy/ or tracelab/orderflow, run harness-down first.
   harness-up:
-    desc: Build the labs and start Tempo + Collector
+    desc: Build the labs and start Tempo + Collector, or join the running stack
     cmds:
       - task: labs
-      - docker compose -f deploy/docker-compose.yml up -d
+      - docker compose -f deploy/docker-compose.yml up -d --no-recreate
 
+  # The prompt also stops agents: Task cancels it when there is no terminal.
   harness-down:
     desc: Stop the harness and delete its volumes
+    prompt: This stops the stack for every worktree and deletes its traces. Continue?
     cmds:
       - docker compose -f deploy/docker-compose.yml down -v
 

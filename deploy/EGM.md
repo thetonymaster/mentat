@@ -29,8 +29,8 @@ Make targets, run from the repository root:
 
 | Target | Action |
 | --- | --- |
-| `task harness-up` | runs `task labs`, then `docker compose up -d` |
-| `task harness-down` | runs `docker compose down -v` |
+| `task harness-up` | runs `task labs`, then `docker compose up -d --no-recreate`: joins a running stack |
+| `task harness-down` | asks for confirmation, then runs `docker compose down -v` |
 | `task smoke` | runs `smoke.sh` |
 
 Scripts:
